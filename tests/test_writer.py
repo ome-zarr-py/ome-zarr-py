@@ -9,14 +9,8 @@ import pytest
 import zarr
 from dask import persist
 from numcodecs import Blosc
-from ome_zarr_models.v04 import HCS as Models04HCS
-from ome_zarr_models.v04 import Image as Models04Image
-from ome_zarr_models.v04 import Labels as Models04Labels
-from ome_zarr_models.v04 import Well as Models04Well
-from ome_zarr_models.v05.hcs import HCS as Models05HCS
-from ome_zarr_models.v05.image import Image as Models05Image
-from ome_zarr_models.v05.well import Well as Models05Well
 from skimage.data import binary_blobs
+from yaozarrs import open_group, v04, v05, validate_zarr_store
 from zarr.abc.codec import BytesBytesCodec
 from zarr.codecs import BloscCodec
 from zarr.storage import MemoryStore, StorePath
@@ -231,10 +225,10 @@ class TestWriter:
         assert np.allclose(data, node_data[0][...].compute())
 
         if fmt.version == "0.4":
-            # Validate with ome-zarr-models-py: only supports v0.4
-            Models04Image.from_zarr(out)
+            # Validate with yaozarrs
+            assert isinstance(validate_zarr_store(out).ome_metadata(), v04.Image)
         elif fmt.version == "0.5":
-            Models05Image.from_zarr(out)
+            assert isinstance(validate_zarr_store(out).ome_metadata(), v05.Image)
 
     @pytest.mark.parametrize(
         "format_version",
@@ -302,10 +296,10 @@ class TestWriter:
                     assert transforms["scale"] == list(scale.values())
 
         if version.version == "0.4":
-            # Validate with ome-zarr-models-py: only supports v0.4
-            Models04Image.from_zarr(out)
+            # Validate with yaozarrs
+            assert isinstance(validate_zarr_store(out).ome_metadata(), v04.Image)
         elif version.version == "0.5":
-            Models05Image.from_zarr(out)
+            assert isinstance(validate_zarr_store(out).ome_metadata(), v05.Image)
 
     def test_mix_zarr_formats(self):
         # check group zarr v2 and v3 matches fmt
@@ -582,11 +576,11 @@ class TestWriter:
 
             assert temp_meta == final_meta
 
-        # Validate with ome-zarr-models-py
+        # Validate with yaozarrs
         if fmt.version == "0.4":
-            Models04Image.from_zarr(group)
+            assert isinstance(validate_zarr_store(group).ome_metadata(), v04.Image)
         elif fmt.version == "0.5":
-            Models05Image.from_zarr(group)
+            assert isinstance(validate_zarr_store(group).ome_metadata(), v05.Image)
 
     def test_write_image_scalar_chunks(self):
         """
@@ -669,9 +663,9 @@ class TestWriter:
                 }
         assert format_version().version in ("0.4", "0.5")
         if format_version().version == "0.4":
-            Models04Image.from_zarr(group)
+            assert isinstance(validate_zarr_store(group).ome_metadata(), v04.Image)
         elif format_version().version == "0.5":
-            Models05Image.from_zarr(group)
+            assert isinstance(validate_zarr_store(group).ome_metadata(), v05.Image)
 
     @pytest.mark.parametrize(
         "format_version",
@@ -973,15 +967,9 @@ class TestMultiscalesMetadata:
         # No arrays, so this is expected:
         with pytest.raises(
             ValueError,
-            match=re.escape(
-                "Expected to find an array at 0, but no array was found there."
-            ),
+            match="Dataset path '0' not found in zarr group",
         ):
-            out = zarr.open_group(path)
-            if fmt.version == "0.4":
-                Models04Image.from_zarr(out)
-            if fmt.version == "0.5":
-                Models05Image.from_zarr(out)
+            validate_zarr_store(zarr.open_group(path))
 
     @pytest.mark.parametrize(
         "axes",
@@ -1053,11 +1041,9 @@ class TestMultiscalesMetadata:
         # No arrays, so this is expected:
         with pytest.raises(
             ValueError,
-            match=re.escape(
-                "Expected to find an array at 0, but no array was found there."
-            ),
+            match="Dataset path '0' not found in zarr group",
         ):
-            Models04Image.from_zarr(self.root)
+            validate_zarr_store(self.root)
 
     @pytest.mark.parametrize(
         "coordinateTransformations",
@@ -1191,11 +1177,9 @@ class TestMultiscalesMetadata:
                 # no arrays, so this is expected
                 with pytest.raises(
                     ValueError,
-                    match=re.escape(
-                        "Expected to find an array at 0, but no array was found there."
-                    ),
+                    match="Dataset path '0' not found in zarr group",
                 ):
-                    Models04Image.from_zarr(self.root)
+                    validate_zarr_store(self.root)
 
 
 class TestPlateMetadata:
@@ -1234,10 +1218,10 @@ class TestPlateMetadata:
         assert "acquisitions" not in attrs["plate"]
         assert fmt.version in ("0.4", "0.5")
         if fmt.version == "0.4":
-            Models04HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v04.Plate)
         elif fmt.version == "0.5":
             # https://github.com/ome-zarr-models/ome-zarr-models-py/issues/218
-            Models05HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v05.Plate)
 
     @pytest.mark.parametrize("fmt", (FormatV04(), FormatV05()))
     def test_12wells_plate(self, fmt):
@@ -1297,9 +1281,9 @@ class TestPlateMetadata:
         assert "acquisitions" not in attrs["plate"]
         assert fmt.version in ("0.4", "0.5")
         if fmt.version == "0.4":
-            Models04HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v04.Plate)
         elif fmt.version == "0.5":
-            Models05HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v05.Plate)
 
     @pytest.mark.parametrize("fmt", (FormatV04(), FormatV05()))
     def test_sparse_plate(self, fmt):
@@ -1341,9 +1325,9 @@ class TestPlateMetadata:
         assert "acquisitions" not in attrs["plate"]
         assert fmt.version in ("0.4", "0.5")
         if fmt.version == "0.4":
-            Models04HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v04.Plate)
         elif fmt.version == "0.5":
-            Models05HCS.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v05.Plate)
 
     def test_plate_name(self):
         # We don't need to test v04 and v05 for all tests since
@@ -1361,7 +1345,7 @@ class TestPlateMetadata:
         assert "field_count" not in attrs["plate"]
         assert "acquisitions" not in attrs["plate"]
         out = zarr.open_group(self.path_v3)
-        Models05HCS.from_zarr(out)
+        assert isinstance(open_group(out).ome_metadata(), v05.Plate)
 
     def test_field_count(self):
         write_plate_metadata(
@@ -1377,7 +1361,7 @@ class TestPlateMetadata:
         ]
         assert "name" not in self.root.attrs["plate"]
         assert "acquisitions" not in self.root.attrs["plate"]
-        Models04HCS.from_zarr(self.root)
+        assert isinstance(open_group(self.root).ome_metadata(), v04.Plate)
 
     def test_acquisitions_minimal(self):
         a = [{"id": 1}, {"id": 2}, {"id": 3}]
@@ -1396,7 +1380,7 @@ class TestPlateMetadata:
         ]
         assert "name" not in plate_attrs["plate"]
         assert "field_count" not in plate_attrs["plate"]
-        Models04HCS.from_zarr(out)
+        assert isinstance(open_group(out).ome_metadata(), v04.Plate)
 
     def test_acquisitions_maximal(self):
         a = [
@@ -1422,7 +1406,7 @@ class TestPlateMetadata:
         ]
         assert "name" not in self.root.attrs["plate"]
         assert "field_count" not in self.root.attrs["plate"]
-        Models04HCS.from_zarr(self.root)
+        assert isinstance(open_group(self.root).ome_metadata(), v04.Plate)
 
     @pytest.mark.parametrize(
         "acquisitions",
@@ -1506,7 +1490,7 @@ class TestPlateMetadata:
         assert self.root.attrs["plate"]["rows"] == [{"name": "A"}, {"name": "B"}]
         assert self.root.attrs["plate"]["version"] == FormatV04().version
         assert self.root.attrs["plate"]["wells"] == wells
-        Models04HCS.from_zarr(self.root)
+        assert isinstance(open_group(self.root).ome_metadata(), v04.Plate)
 
     def test_missing_well_keys(self):
         wells = [
@@ -1578,9 +1562,9 @@ class TestWellMetadata:
         assert "well" in attrs_json
         assert attrs["well"]["images"] == [{"path": "0"}]
         if fmt.version == "0.4":
-            Models04Well.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v04.Well)
         elif fmt.version == "0.5":
-            Models05Well.from_zarr(group)
+            assert isinstance(open_group(group).ome_metadata(), v05.Well)
 
     @pytest.mark.parametrize(
         "images",
@@ -1602,7 +1586,7 @@ class TestWellMetadata:
             {"path": "2"},
         ]
         assert self.root_v3.attrs["ome"]["version"] == FormatV05().version
-        Models05Well.from_zarr(self.root_v3)
+        assert isinstance(open_group(self.root_v3).ome_metadata(), v05.Well)
 
     def test_multiple_acquisitions(self):
         images = [
@@ -1614,7 +1598,7 @@ class TestWellMetadata:
         assert "well" in self.root.attrs
         assert self.root.attrs["well"]["images"] == images
         assert self.root.attrs["well"]["version"] == FormatV04().version
-        Models04Well.from_zarr(self.root)
+        assert isinstance(open_group(self.root).ome_metadata(), v04.Well)
 
     @pytest.mark.parametrize(
         "images",
@@ -1811,7 +1795,9 @@ class TestLabelWriter:
 
         if fmt.version == "0.4":
             test_root = zarr.open(self.path)
-            Models04Labels.from_zarr(test_root["labels"])
+            assert isinstance(
+                open_group(test_root["labels"]).ome_metadata(), v04.LabelsGroup
+            )
 
     def test_write_labels_with_storage_options(
         self,
@@ -1910,7 +1896,9 @@ class TestLabelWriter:
             assert level0.dimension_names == tuple(axes)
 
         if fmt.version == "0.4":
-            Models04Labels.from_zarr(group["labels"])
+            assert isinstance(
+                open_group(group["labels"]).ome_metadata(), v04.LabelsGroup
+            )
 
     def test_write_multiscale_labels(
         self, shape, format_version_all, array_constructor
@@ -2108,7 +2096,9 @@ class TestLabelWriter:
 
         # Verify metadata is valid
         if fmt.version == "0.4":
-            Models04Labels.from_zarr(group["labels"])
+            assert isinstance(
+                open_group(group["labels"]).ome_metadata(), v04.LabelsGroup
+            )
 
         scale = dict(zip(axes, transformations[0][0]["scale"][-len(shape) :]))
         self.verify_label_data(

@@ -13,8 +13,8 @@
 # where a 2D slice is aligned to a 3D volume.
 
 # %%
-from ome_zarr_models.v06.coordinate_transforms import Sequence
 from skimage import data
+from yaozarrs.v06 import SequenceTransformation
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 
@@ -50,7 +50,7 @@ slice_ms = OMEZarrMultiscale(
 )
 
 # %%
-transform_to_3d = Sequence.model_validate({
+transform_to_3d = SequenceTransformation.model_validate({
     "type": "sequence",
     "input": {"path": "cells3d_slice", "name": "physical"},
     "output": {"path": "cells3d", "name": "physical"},

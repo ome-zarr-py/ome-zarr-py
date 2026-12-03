@@ -12,7 +12,7 @@ import numpy as np
 from skimage.data import binary_blobs
 
 from ome_zarr import OMEZarrImage, OMEZarrLabels, OMEZarrMultiscale
-from ome_zarr_models.common.image_label_types import LabelBase as Label
+from yaozarrs.v06 import ImageLabel
 
 # %%
 rng = np.random.default_rng(0)
@@ -54,7 +54,7 @@ properties = [
 # We can now pass this metadata to the respective field of the {py:class}`ome_zarr.classes.image.OMEZarrLabels` object and write it to disk:
 
 # %%
-labels_multiscales.image_label = Label.model_validate({
+labels_multiscales.image_label = ImageLabel.model_validate({
     "colors": colors, "properties": properties
 })
 
@@ -74,7 +74,7 @@ image = OMEZarrMultiscale.from_ome_zarr("labels_metadata_example.zarr")
 image.labels["test_labels"].image_label
 
 # %% [markdown]
-# This can be converted into a more human-readable format using the `model_dump()` method of the `LabelBase` class:
+# This can be converted into a more human-readable format using the `model_dump()` method of the `ImageLabel` class:
 
 # %%
 image.labels["test_labels"].image_label.model_dump()

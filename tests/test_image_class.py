@@ -1,7 +1,17 @@
+import warnings
+
 import dask.array as da
 import numpy as np
 import pytest
 import zarr
+from yaozarrs import ConversionWarning
+from yaozarrs.v06 import (
+    CoordinateSystem,
+    CoordinateSystemRef,
+    Multiscale,
+    ScaleTransformation,
+    SequenceTransformation,
+)
 from zarr.storage import MemoryStore, StorePath
 
 from ome_zarr import OMEZarrImage, OMEZarrLabels, OMEZarrMultiscale
@@ -33,12 +43,6 @@ def test_additional_transforms(tmp_path, image_dims):
     of OMEZarrMultiscale. This requires both the coordinate system
     and the coordinate transformation to be passed.
     """
-    from ome_zarr_models.v06.coordinate_transforms import (
-        CoordinateSystem,
-        CoordinateSystemIdentifier,
-        Sequence,
-    )
-
     shape, axes, scale = image_dims
     data = create_data(shape)
 
@@ -50,7 +54,7 @@ def test_additional_transforms(tmp_path, image_dims):
     world_scale = [1.0 if ax in axis_meta else 0.5 for ax in axes]
     world_translation = [0.0 if ax in axis_meta else 10.0 for ax in axes]
 
-    additional_transforms = Sequence.model_validate(
+    additional_transforms = SequenceTransformation.model_validate(
         {
             "type": "sequence",
             "input": {"name": "physical"},
@@ -104,7 +108,7 @@ def test_additional_transforms(tmp_path, image_dims):
 
     # make transform go bad
     additional_transforms = additional_transforms.model_copy(
-        update={"output": CoordinateSystemIdentifier(name="nonexistent")}
+        update={"output": CoordinateSystemRef(name="nonexistent")}
     )
     with pytest.raises(ValueError):
         OMEZarrMultiscale(
@@ -123,8 +127,6 @@ def test_image_class_versions(tmp_path, image_dims, version):
     Check that the class-based interface correctly handles different OME-Zarr versions
     on read and write.
     """
-    from ome_zarr_models.v06.multiscales import Multiscale as Multiscale_V06
-
     shape, axes, scale = image_dims
     data = create_data(shape)
     image = OMEZarrImage(data=data, axes=axes, scale=scale)
@@ -151,7 +153,7 @@ def test_image_class_versions(tmp_path, image_dims, version):
     # The reader defaults to interpreting the read data in the latest
     # version, which is 0.6
     ms_read = OMEZarrMultiscale.from_ome_zarr(grp)
-    assert isinstance(ms_read.metadata, Multiscale_V06)
+    assert isinstance(ms_read.metadata, Multiscale)
 
 
 def test_image_class_bad_args(tmp_path):
@@ -458,3 +460,139 @@ def test_image_class_writer_transformations(tmp_path, shape, version):
         assert transf["type"] == "scale"
         for d in axes:
             assert transf["scale"][axes.index(d)] == expected_scale[d]
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5"], ids=["V04", "V05"])
+def test_read_top_level_transformations(tmp_path, version):
+    """
+    The top-level coordinateTransformations of v0.4 and v0.5 are applied after those
+    of the datasets, so they are part of the scale that is read.
+    """
+    grp = zarr.open_group(
+        tmp_path / "test.zarr", mode="w", zarr_format=2 if version == "0.4" else 3
+    )
+    grp.create_array("0", data=create_data((16, 16)))
+    grp.create_array("1", data=create_data((8, 8)))
+    multiscale = {
+        "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}],
+        "datasets": [
+            {
+                "path": "0",
+                "coordinateTransformations": [{"type": "scale", "scale": [2, 2]}],
+            },
+            {
+                "path": "1",
+                "coordinateTransformations": [
+                    {"type": "scale", "scale": [4, 4]},
+                    {"type": "translation", "translation": [1, 1]},
+                ],
+            },
+        ],
+        "coordinateTransformations": [
+            {"type": "scale", "scale": [0.5, 0.25]},
+            {"type": "translation", "translation": [10, 20]},
+        ],
+    }
+    if version == "0.4":
+        grp.attrs["multiscales"] = [{**multiscale, "version": version}]
+    else:
+        grp.attrs["ome"] = {"version": version, "multiscales": [multiscale]}
+
+    ms = OMEZarrMultiscale.from_ome_zarr(grp)
+    assert [im.scale for im in ms.images] == [
+        {"y": 1.0, "x": 0.5},
+        {"y": 2.0, "x": 1.0},
+    ]
+
+    # the transformations are in the datasets, and nowhere else
+    assert [cs.name for cs in ms.metadata.coordinateSystems] == ["physical"]
+    assert ms.metadata.coordinateTransformations is None
+    translations = [
+        ds.coordinateTransformations[0].transformations[1].translation
+        for ds in ms.metadata.datasets
+    ]
+    assert translations == [[10.0, 20.0], [10.5, 20.25]]
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5", "0.6"], ids=["V04", "V05", "V06"])
+def test_write_warnings(tmp_path, image_dims, version):
+    """
+    Writing only warns about metadata that the user added, and that an older version
+    can't express.
+    """
+    shape, axes, scale = image_dims
+    image = OMEZarrImage(data=create_data(shape), axes=axes, scale=scale)
+    ms = OMEZarrMultiscale(image=image, scale_factors=[2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConversionWarning)
+        warnings.filterwarnings("error", message="Pydantic serializer warnings")
+        ms.to_ome_zarr(str(tmp_path / "plain.zarr"), version=version)
+    # `discrete` is only left out of what is written
+    assert all(
+        ax.discrete is not None for ax in ms.metadata.intrinsic_coordinate_system.axes
+    )
+
+    if version == "0.6":
+        return
+
+    world = ms.metadata.intrinsic_coordinate_system.model_copy(update={"name": "world"})
+    ms = OMEZarrMultiscale(
+        image=image,
+        scale_factors=[2],
+        coordinate_transformations=(
+            ScaleTransformation(
+                scale=[2] * len(axes),
+                input=CoordinateSystemRef(name="physical"),
+                output=CoordinateSystemRef(name="world"),
+            ),
+        ),
+        coordinate_systems=[world],
+    )
+    with pytest.warns(ConversionWarning) as record:
+        ms.to_ome_zarr(str(tmp_path / "added.zarr"), version=version)
+    (message,) = [str(w.message) for w in record if w.category is ConversionWarning]
+    assert "coordinate system 'world'" in message
+    assert "multiscale coordinateTransformations" in message
+    assert "discrete" not in message
+
+
+def test_empty_coordinate_transformations(tmp_path):
+    """No additional transformations can be given as an empty tuple."""
+    image = OMEZarrImage(data=create_data((16, 16)), axes="yx")
+    ms = OMEZarrMultiscale(
+        image=image, scale_factors=[2], coordinate_transformations=()
+    )
+    assert ms.metadata.coordinateTransformations is None
+    ms.to_ome_zarr(str(tmp_path / "test.zarr"))
+
+
+def test_read_path_form_rotation(tmp_path):
+    """A rotation that is stored in an array can be read and written back."""
+    image = OMEZarrImage(data=create_data((16, 16)), axes="yx")
+    ms = OMEZarrMultiscale(image=image, scale_factors=[2])
+    path = str(tmp_path / "test.zarr")
+    ms.to_ome_zarr(path)
+
+    grp = zarr.open_group(path, mode="r+")
+    ome = grp.attrs["ome"]
+    multiscale = ome["multiscales"][0]
+    multiscale["coordinateSystems"].append(
+        {**multiscale["coordinateSystems"][0], "name": "rotated"}
+    )
+    rotation = {
+        "type": "rotation",
+        "path": "rotation",
+        "input": {"name": "physical"},
+        "output": {"name": "rotated"},
+    }
+    multiscale["coordinateTransformations"] = [rotation]
+    grp.attrs["ome"] = ome
+
+    ms_read = OMEZarrMultiscale.from_ome_zarr(path)
+    (transform,) = ms_read.metadata.coordinateTransformations
+    assert (transform.rotation, transform.path) == (None, "rotation")
+
+    out = str(tmp_path / "out.zarr")
+    ms_read.to_ome_zarr(out)
+    written = zarr.open_group(out, mode="r").attrs["ome"]["multiscales"][0]
+    assert written["coordinateTransformations"] == [rotation]

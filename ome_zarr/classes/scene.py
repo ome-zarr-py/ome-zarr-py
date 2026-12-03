@@ -7,16 +7,17 @@ from typing import Any, cast
 
 import transformnd as tnd
 import zarr
-from ome_zarr_models.v06.coordinate_transforms import (
-    AnyTransform,
+from yaozarrs.v06 import (
     CoordinateSystem,
+    CoordinateTransformation,
+    Scene,
+    SceneDef,
 )
-from ome_zarr_models.v06.scene import SceneAttrs
 from zarr.storage import StoreLike
 
 from .image import OMEZarrMultiscale
 from .tnd_utils import (
-    ozmp_tf_to_tnd_spaced,
+    yaozarrs_tf_to_tnd_spaced,
 )
 
 VECTOR_FIELD_AXIS = 0
@@ -27,7 +28,7 @@ class OMEZarrScene:
     def __init__(
         self,
         images: list[OMEZarrMultiscale] | dict[str, OMEZarrMultiscale],
-        coordinate_transformations: Sequence[AnyTransform],
+        coordinate_transformations: Sequence[CoordinateTransformation],
         coordinate_systems: Sequence[CoordinateSystem] = (),
         coordinate_displacements: dict[str, OMEZarrMultiscale] | None = None,
     ):
@@ -38,13 +39,13 @@ class OMEZarrScene:
             Either a list of images (keyed internally by metadata.name) or a dict
             mapping zarr group paths to images. The dict form gives explicit control
             over the paths where images will be stored in the zarr hierarchy.
-        coordinate_transformations : Sequence[ome_zarr_models.v06.coordinate_transforms.AnyTransform]
+        coordinate_transformations : Sequence[yaozarrs.v06.CoordinateTransformation]
             A sequence of coordinate transformations that define how to map between
-            different coordinate systems in the scene.
-            Each transformation can be provided as an AnyTransform instance
-            or as a dictionary that can be validated into an AnyTransform.
+            different coordinate systems in the scene. It can't be empty.
+            Each transformation can be provided as a CoordinateTransformation instance
+            or as a dictionary that can be validated into a CoordinateTransformation.
             For more information see [ngff specification](https://ngff.openmicroscopy.org/specifications/dev/index.html#coordinatetransformations-metadata).
-        coordinate_systems : Sequence[ome_zarr_models.v06.coordinate_transforms.CoordinateSystem]
+        coordinate_systems : Sequence[yaozarrs.v06.CoordinateSystem]
             A sequence of coordinate systems that define the coordinate spaces used
             in the scene.
             Each coordinate system can be provided as a CoordinateSystem instance
@@ -77,7 +78,7 @@ class OMEZarrScene:
         self.coordinate_displacements = coordinate_displacements
 
         # metadata is the single source of truth
-        self._metadata = SceneAttrs(
+        self._metadata = SceneDef(
             coordinateSystems=tuple(coordinate_systems),
             coordinateTransformations=tuple(coordinate_transformations),
         )
@@ -90,34 +91,36 @@ class OMEZarrScene:
 
     @coordinate_systems.setter
     def coordinate_systems(self, value: Sequence[CoordinateSystem]) -> None:
-        self._metadata = self._metadata.model_copy(update={"coordinateSystems": value})
+        self._metadata = self._metadata.model_copy(
+            update={"coordinateSystems": list(value)}
+        )
 
     @property
-    def coordinate_transformations(self) -> tuple[AnyTransform, ...]:
+    def coordinate_transformations(self) -> tuple[CoordinateTransformation, ...]:
         return tuple(self._metadata.coordinateTransformations or ())
 
     @coordinate_transformations.setter
     def coordinate_transformations(
-        self, value: Sequence[AnyTransform] | list[dict[str, Any]]
+        self, value: Sequence[CoordinateTransformation] | list[dict[str, Any]]
     ) -> None:
         self._metadata = self._metadata.model_copy(
-            update={"coordinateTransformations": value}
+            update={"coordinateTransformations": list(value)}
         )
 
     @property
-    def metadata(self) -> SceneAttrs:
+    def metadata(self) -> SceneDef:
         """
-        Get the scene metadata as a SceneAttrs object.
+        Get the scene metadata as a SceneDef object.
 
         Returns
         -------
-        SceneAttrs: ome_zarr_models.v06.scene.SceneAttrs
+        SceneDef: yaozarrs.v06.SceneDef
             The scene metadata, including coordinate systems and transformations.
         """
         return self._metadata
 
     @metadata.setter
-    def metadata(self, value: SceneAttrs) -> None:
+    def metadata(self, value: SceneDef) -> None:
         self._metadata = value
         self._graph = self._setup_graph()
 
@@ -174,7 +177,7 @@ class OMEZarrScene:
             # convert to transformnd transform and add to graph
             target_cs_dict = self.get_coordinate_system(tf.output.path, tf.output.name)
             target_cs = target_cs_dict[(tf.output.path or "", tf.output.name)]
-            tnd_transform = ozmp_tf_to_tnd_spaced(
+            tnd_transform = yaozarrs_tf_to_tnd_spaced(
                 tf,
                 zarr_context="",
                 source_cs=source_cs,
@@ -210,7 +213,7 @@ class OMEZarrScene:
                             tgt_cs = img._get_descendant_coordinate_system(
                                 img_tf.output
                             )
-                        ind_transform = ozmp_tf_to_tnd_spaced(
+                        ind_transform = yaozarrs_tf_to_tnd_spaced(
                             img_tf,
                             zarr_context=subgroup,
                             source_cs=src_cs,
@@ -298,8 +301,6 @@ class OMEZarrScene:
         Returns:
             NgffScene instance with images and metadata loaded from disk
         """
-        from ome_zarr_models.v06.scene import BaseSceneAttrs
-
         # Handle both StoreLike (string, dict, etc.) and zarr.Group objects
         if isinstance(store, zarr.Group):
             zarr_group = store
@@ -319,7 +320,7 @@ class OMEZarrScene:
             coordinate_displacements = None
 
         # Load scene metadata
-        scene_metadata = BaseSceneAttrs.model_validate(zarr_group.attrs.get("ome", {}))
+        scene_metadata = Scene.model_validate(zarr_group.attrs.get("ome", {}))
         transformations = scene_metadata.scene.coordinateTransformations
         coordinate_systems = scene_metadata.scene.coordinateSystems
 

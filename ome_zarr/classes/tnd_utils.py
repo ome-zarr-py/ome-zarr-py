@@ -6,12 +6,17 @@ import posixpath
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import ome_zarr_models.v06.coordinate_transforms as ozmt
 import transformnd as tnd
 
 if TYPE_CHECKING:
     import dask.array as da
     import numpy as np
+    from yaozarrs.v06 import (
+        CoordinatesTransformation,
+        CoordinateSystem,
+        CoordinateTransformation,
+        DisplacementsTransformation,
+    )
 
     from .image import OMEZarrMultiscale
 
@@ -19,11 +24,11 @@ if TYPE_CHECKING:
 VECTOR_FIELD_AXIS = 0
 
 
-def ozmp_tf_to_tnd_spaced(
-    transform: ozmt.AnyTransform,
+def yaozarrs_tf_to_tnd_spaced(
+    transform: CoordinateTransformation,
     zarr_context: str = "",
-    source_cs: ozmt.CoordinateSystem | None = None,
-    target_cs: ozmt.CoordinateSystem | None = None,
+    source_cs: CoordinateSystem | None = None,
+    target_cs: CoordinateSystem | None = None,
     coordinate_displacements: dict[str, OMEZarrMultiscale] | None = None,
 ) -> tnd.Spaced:
     """
@@ -38,7 +43,7 @@ def ozmp_tf_to_tnd_spaced(
     if transform.input is None or transform.output is None:
         raise UnsupportedTransformation("Missing coordinate system", transform)
 
-    t = _ozmp_tf_to_tnd(
+    t = _yaozarrs_tf_to_tnd(
         transform,
         zarr_context,
         _get_ndim(source_cs),
@@ -68,7 +73,7 @@ def ozmp_tf_to_tnd_spaced(
 
 
 def _setup_vectorfield_args(
-    transform: ozmt.Displacements | ozmt.Coordinates,
+    transform: DisplacementsTransformation | CoordinatesTransformation,
     zarr_context: str,
     coordinate_displacements: dict[str, OMEZarrMultiscale],
 ) -> tuple[da.Array | np.ndarray, tnd.Transform, int]:
@@ -114,8 +119,8 @@ def _setup_vectorfield_args(
     )
 
 
-def _ozmp_tf_to_tnd(
-    transform: ozmt.AnyTransform,
+def _yaozarrs_tf_to_tnd(
+    transform: CoordinateTransformation,
     zarr_context: str,
     source_ndim: int | None,
     target_ndim: int | None,
@@ -134,18 +139,16 @@ def _ozmp_tf_to_tnd(
     """
     import numpy as np
 
-    # Example for an affine transformation (this will depend on the actual structure of AnyTransform)
-    if isinstance(transform, ozmt.Affine):
-        try:
-            aff = np.asarray(transform.affine_matrix)
-        except NotImplementedError as e:
+    # Dispatch on the transform type
+    if transform.type == "affine":
+        if transform.affine is None:
             raise UnsupportedTransformation(
                 "Path-form transformations are not implemented", transform
-            ) from e
-
+            )
+        aff = np.asarray(transform.affine)
         return tnd.transforms.Affine.from_linear_map(aff[:, :-1], aff[:, -1])
 
-    elif isinstance(transform, ozmt.Coordinates):
+    elif transform.type == "coordinates":
         arr, index_transform, vector_axis = _setup_vectorfield_args(
             transform,
             zarr_context,
@@ -157,7 +160,7 @@ def _ozmp_tf_to_tnd(
             vector_axis=vector_axis,
         )
 
-    elif isinstance(transform, ozmt.Displacements):
+    elif transform.type == "displacements":
         arr, index_transform, vector_axis = _setup_vectorfield_args(
             transform,
             zarr_context,
@@ -169,18 +172,18 @@ def _ozmp_tf_to_tnd(
             vector_axis=vector_axis,
         )
 
-    elif isinstance(transform, ozmt.Identity):
+    elif transform.type == "identity":
         ndim = source_ndim or target_ndim
         if ndim is None:
             raise UnsupportedTransformation("Could not infer dimensionality", transform)
         return tnd.transforms.Identity(ndim)
 
-    elif isinstance(transform, ozmt.MapAxis):
+    elif transform.type == "mapAxis":
         return tnd.transforms.MapAxis(
             list(transform.mapAxis),
         )
 
-    elif isinstance(transform, ozmt.ProjectAxis):
+    elif transform.type == "projectAxis":
         if source_ndim is None and target_ndim is None:
             raise UnsupportedTransformation("Could not infer dimensionality", transform)
         return tnd.transforms.ProjectAxis(
@@ -190,27 +193,25 @@ def _ozmp_tf_to_tnd(
             target_ndim=target_ndim,
         )
 
-    elif isinstance(transform, ozmt.Scale):
+    elif transform.type == "scale":
         return tnd.transforms.Scale(transform.scale)
 
-    elif isinstance(transform, ozmt.Translation):
+    elif transform.type == "translation":
         return tnd.transforms.Translate(
             transform.translation,
         )
 
-    elif isinstance(transform, ozmt.Rotation):
-        try:
-            rot = transform.rotation_matrix
-        except NotImplementedError as e:
+    elif transform.type == "rotation":
+        if transform.rotation is None:
             raise UnsupportedTransformation(
                 "Path-form transformations are not yet implemented", transform
-            ) from e
-        return tnd.transforms.Affine.from_linear_map(rot)
+            )
+        return tnd.transforms.Affine.from_linear_map(transform.rotation)
 
-    elif isinstance(transform, ozmt.ByDimension):
+    elif transform.type == "byDimension":
         tnd_sub_transforms = [
             tnd.transforms.SubTransform(
-                transform=_ozmp_tf_to_tnd(
+                transform=_yaozarrs_tf_to_tnd(
                     t.transformation,
                     zarr_context,
                     len(t.inputAxes),
@@ -225,7 +226,7 @@ def _ozmp_tf_to_tnd(
 
         return tnd.transforms.ByDimension(tnd_sub_transforms)
 
-    elif isinstance(transform, ozmt.Sequence):
+    elif transform.type == "sequence":
         ts = transform.transformations
         if not transform.transformations:
             ndim = source_ndim or target_ndim
@@ -238,7 +239,7 @@ def _ozmp_tf_to_tnd(
         elif len(transform.transformations) == 1:
             return tnd.TransformSequence(
                 [
-                    _ozmp_tf_to_tnd(
+                    _yaozarrs_tf_to_tnd(
                         ts[0],
                         zarr_context,
                         source_ndim,
@@ -249,20 +250,20 @@ def _ozmp_tf_to_tnd(
             )
 
         inner = [
-            _ozmp_tf_to_tnd(
+            _yaozarrs_tf_to_tnd(
                 ts[0], zarr_context, source_ndim, None, coordinate_displacements
             )
         ]
         for t in ts[1:-1]:
             src_ndim = inner[-1].ndims.target
             inner.append(
-                _ozmp_tf_to_tnd(
+                _yaozarrs_tf_to_tnd(
                     t, zarr_context, src_ndim, None, coordinate_displacements
                 )
             )
         src_ndim = inner[-1].ndims.target
         inner.append(
-            _ozmp_tf_to_tnd(
+            _yaozarrs_tf_to_tnd(
                 ts[-1], zarr_context, src_ndim, target_ndim, coordinate_displacements
             )
         )
@@ -278,17 +279,17 @@ def _set_or_none(it: Sequence[int] | None) -> set[int] | None:
     return set(it)
 
 
-def _get_ndim(cs: ozmt.CoordinateSystem | None) -> int | None:
+def _get_ndim(cs: CoordinateSystem | None) -> int | None:
     if cs is None:
         return None
     return len(cs.axes)
 
 
 class UnsupportedTransformation(Exception):
-    """Exception where ome-zarr-models has deserialised transformation metadata
-    but it could not be converted into a "functional" form."""
+    """Exception where transformation metadata is valid, but could not be converted
+    into a "functional" form."""
 
-    def __init__(self, msg: str, parsed: ozmt.Transform) -> None:
+    def __init__(self, msg: str, parsed: CoordinateTransformation) -> None:
         self.msg = msg
         self.parsed = parsed
 

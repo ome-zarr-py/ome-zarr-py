@@ -1,29 +1,37 @@
-import logging
+import warnings
 from collections.abc import Callable
 from typing import Any, Self, TypedDict
 
 import numpy as np
-import ome_zarr_models.v06.coordinate_transforms as ozmt
 import pytest
-import transformnd as tnd
 import zarr
-from ome_zarr_models.v06.coordinate_transforms import (
-    AnyTransform,
-    CoordinateSystem,
-    CoordinateSystemIdentifier,
-)
 from pydantic import TypeAdapter
+from yaozarrs.v06 import (
+    AffineTransformation,
+    ByDimensionItem,
+    ByDimensionTransformation,
+    CoordinateSystem,
+    CoordinateSystemRef,
+    CoordinateTransformation,
+    DisplacementsTransformation,
+    IdentityTransformation,
+    MapAxisTransformation,
+    ProjectAxisTransformation,
+    RotationTransformation,
+    ScaleTransformation,
+    SequenceTransformation,
+    TranslationTransformation,
+)
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 from ome_zarr.classes.tnd_utils import (
     UnsupportedTransformation,
-    _ozmp_tf_to_tnd,
     _setup_vectorfield_args,
+    _yaozarrs_tf_to_tnd,
 )
 from ome_zarr.utils import download
 
-logger = logging.getLogger(__name__)
-transform_adapter = TypeAdapter(AnyTransform)
+transform_adapter = TypeAdapter(CoordinateTransformation)
 
 TRANSFORMS = [
     {"type": "scale", "scale": (1.0, 1.0)},
@@ -108,7 +116,7 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         }
     )
 
-    additional_tf = TypeAdapter(AnyTransform).validate_python(
+    additional_tf = transform_adapter.validate_python(
         {
             "type": "rotation",
             "rotation": ((0.0, -1.0), (1.0, 0.0)),
@@ -124,12 +132,10 @@ def test_create_scene_without_coordinate_systems(test_data_dir, transform):
         coordinate_transformations=[additional_tf],
     )
 
-    # avoid leaking transform mutations into other tests
-    transform = transform.copy()
     transform = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="physical", path="imageA"),
-            "output": CoordinateSystemIdentifier(name="physical", path="imageB"),
+            "input": CoordinateSystemRef(name="physical", path="imageA"),
+            "output": CoordinateSystemRef(name="physical", path="imageB"),
         }
     )
 
@@ -232,27 +238,24 @@ def test_create_scene_with_coordinate_systems(test_data_dir, transform):
         }
     )
 
-    transform1 = transform.copy()
-    transform1 = transform1.model_copy(
+    transform1 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="physical", path="imageA"),
-            "output": CoordinateSystemIdentifier(name="world"),
+            "input": CoordinateSystemRef(name="physical", path="imageA"),
+            "output": CoordinateSystemRef(name="world"),
         }
     )
 
-    transform2 = transform.copy()
-    transform2 = transform2.model_copy(
+    transform2 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="world"),
-            "output": CoordinateSystemIdentifier(name="world2"),
+            "input": CoordinateSystemRef(name="world"),
+            "output": CoordinateSystemRef(name="world2"),
         }
     )
 
-    transform3 = transform.copy()
-    transform3 = transform3.model_copy(
+    transform3 = transform.model_copy(
         update={
-            "input": CoordinateSystemIdentifier(name="world2"),
-            "output": CoordinateSystemIdentifier(name="physical", path="imageB"),
+            "input": CoordinateSystemRef(name="world2"),
+            "output": CoordinateSystemRef(name="physical", path="imageB"),
         }
     )
 
@@ -560,6 +563,98 @@ def test_scene_with_displacements(test_data_dir):
     assert dfield_img.metadata.coordinateSystems[0].axes[0].discrete
 
 
+def _two_image_scene():
+    """A scene of two images, a coordinate system and two transformations."""
+    images = [
+        OMEZarrMultiscale(
+            OMEZarrImage(data=create_data((16, 16)), axes="yx", name=name),
+            scale_factors=[2],
+        )
+        for name in ("imageA", "imageB")
+    ]
+    return OMEZarrScene(
+        images=images,
+        coordinate_transformations=[
+            ScaleTransformation(
+                scale=(2.0, 2.0),
+                input=CoordinateSystemRef(name="physical", path="imageA"),
+                output=CoordinateSystemRef(name="world"),
+            ),
+            TranslationTransformation(
+                translation=(1.0, 2.0),
+                input=CoordinateSystemRef(name="physical", path="imageB"),
+                output=CoordinateSystemRef(name="world"),
+            ),
+        ],
+        coordinate_systems=[
+            CoordinateSystem(
+                name="world",
+                axes=[{"name": "y", "type": "space"}, {"name": "x", "type": "space"}],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_scene_setters(test_data_dir, container):
+    """What is set can be written without serializer warnings, and read back."""
+    scene = _two_image_scene()
+    systems = [
+        *scene.coordinate_systems,
+        scene.coordinate_systems[0].model_copy(update={"name": "other"}),
+    ]
+    transforms = [
+        scene.coordinate_transformations[0],
+        scene.coordinate_transformations[1].model_copy(
+            update={"output": CoordinateSystemRef(name="other")}
+        ),
+    ]
+    scene.coordinate_systems = container(systems)
+    scene.coordinate_transformations = container(transforms)
+    # the properties are tuples, whatever was set
+    assert scene.coordinate_systems == tuple(systems)
+    assert scene.coordinate_transformations == tuple(transforms)
+
+    path = str(test_data_dir / "test_scene_setters.zarr")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Pydantic serializer warnings")
+        scene.to_ome_zarr(path, overwrite=True)
+
+    scene_read = OMEZarrScene.from_ome_zarr(path)
+    assert scene_read.coordinate_systems == tuple(systems)
+    assert scene_read.coordinate_transformations == tuple(transforms)
+
+
+def test_scene_without_transformations(test_data_dir):
+    """A scene needs at least one transformation, when creating and reading."""
+    scene = _two_image_scene()
+    with pytest.raises(ValueError, match="coordinateTransformations"):
+        OMEZarrScene(
+            images=scene.images,
+            coordinate_transformations=[],
+            coordinate_systems=scene.coordinate_systems,
+        )
+
+    path = str(test_data_dir / "test_scene_empty.zarr")
+    scene.to_ome_zarr(path, overwrite=True)
+    group = zarr.open_group(path, mode="r+")
+    ome = group.attrs["ome"]
+    ome["scene"]["coordinateTransformations"] = []
+    group.attrs["ome"] = ome
+    with pytest.raises(ValueError, match="coordinateTransformations"):
+        OMEZarrScene.from_ome_zarr(path)
+
+
+def test_scene_undeclared_coordinate_system():
+    """A transformation to a coordinate system that isn't declared is rejected."""
+    scene = _two_image_scene()
+    with pytest.raises(ValueError, match="'world' has no 'path'"):
+        OMEZarrScene(
+            images=scene.images,
+            coordinate_transformations=scene.coordinate_transformations,
+        )
+
+
 class CaseBuilder:
     def __init__(
         self, params: list[str], id_fn: Callable[[tuple], str] | None = None
@@ -586,8 +681,8 @@ class CaseBuilder:
         return pytest.mark.parametrize(self.params, self.cases, ids=self.ids)(test_fn)
 
 
-class OzmpTfKwargs(TypedDict):
-    """Ome-Zarr-Models-Py TransForm KeyWord ARGumentS"""
+class TfKwargs(TypedDict):
+    """TransForm KeyWord ARGumentS"""
 
     zarr_context: str
     source_ndim: int | None
@@ -595,111 +690,115 @@ class OzmpTfKwargs(TypedDict):
     coordinate_displacements: dict[str, Any]
 
 
+# expected: the transformation of a single point, written by hand from the spec
 @ (
-    CaseBuilder(["ozm_transform", "kwargs"])
-    .add(ozmt.Identity(), {"source_ndim": 3}, id="identity")
-    .add(ozmt.Scale(scale=(2, 3)), {}, id="scale")
-    .add(ozmt.Translation(translation=(2, 3)), {}, id="translation")
-    .add(ozmt.Affine(affine=((1, 0, 0), (0, 1, 0))), {}, id="affine")
-    .add(ozmt.Affine(affine=((1, 0, 0), (0, 1, 0), (0, 0, 1))), {}, id="affine_square")
-    .add(ozmt.MapAxis(mapAxis=(2, 1, 0)), {}, id="mapAxis")
+    CaseBuilder(["transform", "expected", "kwargs"])
+    .add(IdentityTransformation(), lambda p: p, {"source_ndim": 3}, id="identity")
+    .add(ScaleTransformation(scale=(2, 3)), lambda p: p * [2, 3], {}, id="scale")
     .add(
-        ozmt.ProjectAxis(createdOutputs=(1,), droppedInputs=(0,)),
+        TranslationTransformation(translation=(2, 3)),
+        lambda p: p + [2, 3],
+        {},
+        id="translation",
+    )
+    .add(
+        AffineTransformation(affine=((1, 0, 0), (0, 1, 0))),
+        lambda p: p,
+        {},
+        id="affine",
+    )
+    .add(
+        # a 3x3 matrix maps 2D points to 3D points, it isn't a homogeneous matrix
+        AffineTransformation(affine=((1, 0, 0), (0, 1, 0), (0, 0, 1))),
+        lambda p: [p[0], p[1], 1],
+        {},
+        id="affine_square",
+    )
+    .add(
+        MapAxisTransformation(mapAxis=(2, 1, 0)),
+        lambda p: [p[2], p[1], p[0]],
+        {},
+        id="mapAxis",
+    )
+    .add(
+        ProjectAxisTransformation(createdOutputs=(1,), droppedInputs=(0,)),
+        lambda p: [p[1], 0, p[2]],
         {"source_ndim": 3},
         id="projectAxis",
     )
-    .add(ozmt.Rotation(rotation=((1, 0), (0, 1))), {}, id="rotation")
     .add(
-        ozmt.ByDimension(
+        RotationTransformation(rotation=((1, 0), (0, 1))),
+        lambda p: p,
+        {},
+        id="rotation",
+    )
+    .add(
+        ByDimensionTransformation(
             transformations=(
-                ozmt.ByDimensionTransform(
-                    inputAxes=(0, 2), outputAxes=(0, 2), transformation=ozmt.Identity()
+                ByDimensionItem(
+                    inputAxes=(0, 2),
+                    outputAxes=(0, 2),
+                    transformation=IdentityTransformation(),
                 ),
-                ozmt.ByDimensionTransform(
+                ByDimensionItem(
                     inputAxes=(1,),
                     outputAxes=(1,),
-                    transformation=ozmt.Translation(translation=(10,)),
+                    transformation=TranslationTransformation(translation=(10,)),
                 ),
             )
         ),
+        lambda p: p + [0, 10, 0],
         {},
         id="byDimension",
     )
     .add(
-        ozmt.Sequence(
+        SequenceTransformation(
             transformations=(
-                ozmt.Translation(translation=(2, 3)),
-                ozmt.Scale(scale=(10, 100)),
+                TranslationTransformation(translation=(2, 3)),
+                ScaleTransformation(scale=(10, 100)),
             )
         ),
+        lambda p: (p + [2, 3]) * [10, 100],
         {},
         id="sequence",
     )
     .add(
         # slice (2D) -> volume (3D): project a new axis, then translate into place
-        ozmt.Sequence(
+        SequenceTransformation(
             transformations=(
-                ozmt.ProjectAxis(createdOutputs=(0,)),
-                ozmt.Translation(translation=(30, 0, 0)),
+                ProjectAxisTransformation(createdOutputs=(0,)),
+                TranslationTransformation(translation=(30, 0, 0)),
             )
         ),
+        lambda p: [30, p[0], p[1]],
         {"source_ndim": 2},
         id="sequence_projectAxis_translation",
     )
 ).parametrize
 def test_convert_transformations(
-    ozm_transform: ozmt.AnyTransform, kwargs: OzmpTfKwargs
+    transform: CoordinateTransformation,
+    expected: Callable[[np.ndarray], Any],
+    kwargs: TfKwargs,
 ):
-    defaults: OzmpTfKwargs = {
+    defaults: TfKwargs = {
         "zarr_context": "",
         "source_ndim": None,
         "target_ndim": None,
         "coordinate_displacements": dict(),
     }
     defaults.update(kwargs)
-    t = _ozmp_tf_to_tnd(ozm_transform, **defaults)
-    assert t is not None
-    check_transforms_equivalent(ozm_transform, t)
+    t = _yaozarrs_tf_to_tnd(transform, **defaults)
 
-
-def check_transforms_equivalent(
-    ozm_transform: ozmt.AnyTransform, tnd_transform: tnd.Transform
-):
-    ndim = tnd_transform.ndims.source
     rng = np.random.default_rng(1991)
-    in_coords = rng.uniform(-100, 100, (10, ndim))
-    tnd_results = tnd_transform.apply(in_coords)
-    try:
-        ozm_results = np.array(
-            [ozm_transform.transform_point(row) for row in in_coords]
-        )
-        assert tnd_results == pytest.approx(ozm_results)
-    except NotImplementedError:
-        logger.info(
-            "ome-zarr-models does not implement coordinate transformations for %s",
-            ozm_transform,
-        )
-    except ValueError as e:
-        if isinstance(ozm_transform, ozmt.Affine) and "dimensionality" in str(e):
-            pytest.xfail(
-                "Affine dimensionality check bug resolved in https://github.com/ome-zarr-models/ome-zarr-models-py/pull/481"
-            )
-        raise
-
-    tnd_inv = tnd_transform.invert()
-    try:
-        if ozm_transform.has_inverse:
-            assert (
-                tnd_inv is not None
-            ), "ome-zarr-models implements inversion but transformnd does not"
-    except NotImplementedError:
-        pass
+    in_coords = rng.uniform(-100, 100, (10, t.ndims.source))
+    out_coords = np.array([expected(row) for row in in_coords])
+    assert t.apply(in_coords) == pytest.approx(out_coords)
 
 
 def test_setup_vectorfield():
-    t = ozmt.Displacements(
-        input=CoordinateSystemIdentifier(name="in_name", path="in_path"),
-        output=CoordinateSystemIdentifier(name="out_name", path="out_path"),
+    t = DisplacementsTransformation(
+        input=CoordinateSystemRef(name="in_name", path="in_path"),
+        output=CoordinateSystemRef(name="out_name", path="out_path"),
         path="dpath",
     )
 
@@ -710,21 +809,36 @@ def test_setup_vectorfield():
 @pytest.mark.parametrize(
     ("transform",),
     [
-        (ozmt.Identity(),),
-        (ozmt.Sequence(transformations=tuple()),),
-        (ozmt.ProjectAxis(droppedInputs=(0,)),),
+        (IdentityTransformation(),),
+        (ProjectAxisTransformation(droppedInputs=(0,)),),
     ],
 )
-def test_no_dimensionality(transform: AnyTransform):
+def test_no_dimensionality(transform: CoordinateTransformation):
     with pytest.raises(UnsupportedTransformation):
-        _ozmp_tf_to_tnd(transform, "", None, None, dict())
+        _yaozarrs_tf_to_tnd(transform, "", None, None, dict())
+
+
+@pytest.mark.parametrize(
+    ("transform",),
+    [
+        (AffineTransformation(path="affine"),),
+        (RotationTransformation(path="rotation"),),
+    ],
+)
+def test_path_form_unsupported(transform: CoordinateTransformation):
+    with pytest.raises(UnsupportedTransformation, match="Path-form"):
+        _yaozarrs_tf_to_tnd(transform, "", 2, 2, dict())
 
 
 @pytest.mark.parametrize(("seq_len",), [(1,), (2,), (3,), (4,)])
 def test_convert_sequence(seq_len):
-    scale = ozmt.Scale(scale=(2, 3))
-    _ozmp_tf_to_tnd(
-        ozmt.Sequence(transformations=(scale,) * seq_len), ",", None, None, dict()
+    scale = ScaleTransformation(scale=(2, 3))
+    _yaozarrs_tf_to_tnd(
+        SequenceTransformation(transformations=(scale,) * seq_len),
+        ",",
+        None,
+        None,
+        dict(),
     )
 
 
