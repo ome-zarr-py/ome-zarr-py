@@ -44,8 +44,17 @@ class TestCli:
         }
         return urls[request.param]
 
-    @pytest.mark.parametrize("error_number", [errno.EACCES, errno.EROFS])
-    def test_finder_reports_csv_write_permission(self, error_number, tmp_path):
+    @pytest.mark.parametrize(
+        ("error_number", "error_type"),
+        [
+            (errno.EACCES, PermissionError),
+            (errno.EPERM, PermissionError),
+            (errno.EROFS, OSError),
+        ],
+    )
+    def test_finder_reports_csv_write_permission(
+        self, error_number, error_type, tmp_path
+    ):
         (tmp_path / ".zattrs").write_text("{}", encoding="utf-8")
         image = (str(tmp_path), "Test image", str(tmp_path))
         csv_path = str(tmp_path / "biofile_finder.csv")
@@ -59,12 +68,27 @@ class TestCli:
             ),
         ):
             with pytest.raises(
-                OSError, match="ome_zarr finder needs write access"
+                error_type, match="ome_zarr finder needs write access"
             ) as exc:
                 main(["finder", str(tmp_path)])
 
         assert exc.value.errno == error_number
         assert exc.value.filename == csv_path
+
+    def test_finder_preserves_other_csv_errors(self, tmp_path):
+        (tmp_path / ".zattrs").write_text("{}", encoding="utf-8")
+        image = (str(tmp_path), "Test image", str(tmp_path))
+        csv_path = str(tmp_path / "biofile_finder.csv")
+        original = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), csv_path)
+
+        with (
+            patch("ome_zarr.utils.find_multiscales", return_value=[image]),
+            patch("ome_zarr.utils.open", side_effect=original, create=True),
+            pytest.raises(OSError) as exc,
+        ):
+            finder(str(tmp_path), dry_run=True)
+
+        assert exc.value is original
 
     def test_finder_writes_csv_in_writable_directory(self, tmp_path):
         (tmp_path / ".zattrs").write_text("{}", encoding="utf-8")
