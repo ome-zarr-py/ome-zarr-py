@@ -13,14 +13,23 @@ Documentation
 
 Documentation will be automatically built with `readthedocs`.
 
-It can be built locally with::
+To build the documentation locally, run the following from the repository root::
 
     $ uv run --group docs sphinx-build -b html docs/source/ docs/build/
 
-Or, if you prefer using pip:
+The build runs examples that use napari to generate screenshots, so it needs
+a graphical display. On headless Linux, install Xvfb and the system libraries
+listed in `.readthedocs.yml <.readthedocs.yml>`_, then run::
 
-    $ pip install .[docs]
-    $ sphinx-build -b html docs/source/ docs/build/
+    $ xvfb-run -a uv run --group docs sphinx-build -b html docs/source/ docs/build/
+
+If you prefer pip, use pip 25.1 or newer to install the project and its
+``docs`` dependency group::
+
+    $ python -m pip install . --group docs
+    $ python -m sphinx -b html docs/source/ docs/build/
+
+On headless Linux, prefix the last command with ``xvfb-run -a``.
 
 Tests
 -----
