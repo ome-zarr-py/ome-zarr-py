@@ -655,8 +655,10 @@ def write_image(
         e.g. {"t": "millisecond", "z": "micrometer", "y": "micrometer", "x": "micrometer"}.
         For a list of recommended units, see [ngff specification](https://ngff.openmicroscopy.org/specifications/0.5/index.html#axes-metadata).
     `**metadata` : dict
-        Additional metadata to store.
-        Use the `metadata` kwarg, e.g., `metadata={"omero": {"name": "My image"}}`.
+        Pass OMERO display metadata as the `omero` keyword.
+        To store custom group attributes, update `group.attrs` after writing.
+        If you supplied a path, open the resulting group with
+        `zarr.open_group(path, mode="a")` first.
 
     Returns
     -------
