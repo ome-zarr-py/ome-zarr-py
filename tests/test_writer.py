@@ -7,7 +7,7 @@ import dask.array as da
 import numpy as np
 import pytest
 import zarr
-from dask import persist
+from dask import config, persist
 from numcodecs import Blosc
 from ome_zarr_models.v04 import HCS as Models04HCS
 from ome_zarr_models.v04 import Image as Models04Image
@@ -33,7 +33,7 @@ from ome_zarr.format import (
     FormatV05,
     format_from_version,
 )
-from ome_zarr.scale import _build_pyramid
+from ome_zarr.scale import Methods, _build_pyramid
 from ome_zarr.writer import (
     _get_valid_axes,
     _retuple,
@@ -61,6 +61,39 @@ FORMAT_VERSIONS = [
 ]
 
 ARRAY_CONSTRUCTORS = [np.array, da.from_array]
+
+
+@pytest.mark.parametrize("kind", ["image", "labels"])
+@pytest.mark.parametrize("compute", [True, False])
+def test_pyramid_writer_evaluates_each_source_block_once(kind, compute):
+    source = np.arange(64, dtype=np.uint16).reshape(8, 8)
+    blocks = []
+
+    def record(block, block_info=None):
+        blocks.append(block_info[None]["chunk-location"])
+        return block
+
+    data = da.from_array(source, chunks=(4, 4)).map_blocks(
+        record, dtype=source.dtype, meta=np.empty((0, 0), dtype=source.dtype)
+    )
+    root = zarr.group(store=MemoryStore(), zarr_format=3)
+    options = dict(axes="yx", scale_factors=[2, 4], method=Methods.NEAREST, compute=compute)
+    with config.set(scheduler="synchronous"):
+        if kind == "labels":
+            tasks = write_labels(data, root, name="example", **options)
+            assert root["labels"].attrs["ome"]["labels"] == ["example"]
+            output = root["labels/example"]
+        else:
+            tasks = write_image(data, root, **options)
+            output = root
+        if not compute:
+            assert not blocks
+            da.compute(*tasks)
+
+    assert sorted(blocks) == [(0, 0), (0, 1), (1, 0), (1, 1)]
+    np.testing.assert_array_equal(output["s0"][:], source)
+    assert output["s1"].shape == (4, 4)
+    assert output["s2"].shape == (2, 2)
 
 
 def pytest_generate_tests(metafunc):
