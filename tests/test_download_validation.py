@@ -68,3 +68,40 @@ def test_download_validation(optimized, existing_output, tmp_path):
         assert list(target.iterdir()) == [sentinel]
     else:
         assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("zarr_format", [2, 3])
+def test_download_plate(zarr_format, tmp_path):
+    import numpy as np
+    import zarr
+
+    from ome_zarr.utils import download
+    from ome_zarr.writer import write_image, write_plate_metadata, write_well_metadata
+
+    plate_path = tmp_path / "source" / "plate.zarr"
+    plate = zarr.open_group(plate_path, mode="w", zarr_format=zarr_format)
+    wells = ["A/1", "B/2"]
+    write_plate_metadata(plate, ["A", "B"], ["1", "2"], wells)
+    for i, path in enumerate(wells):
+        well = plate.require_group(path)
+        write_well_metadata(well, ["0", "1"])
+        for j, field in enumerate(["0", "1"]):
+            image = np.full((2, 8, 8), 2 * i + j + 1, dtype=np.uint8)
+            write_image(
+                image=image,
+                group=well.require_group(field),
+                axes="zyx",
+                scale_factors=[],
+            )
+
+    output = tmp_path / "output"
+    download(str(plate_path), str(output))
+    copy = zarr.open_group(output / "plate.zarr", mode="r")
+    assert copy.attrs.asdict() == plate.attrs.asdict()
+    for path in wells:
+        assert copy[path].attrs.asdict() == plate[path].attrs.asdict()
+        for field in ["0", "1"]:
+            group = f"{path}/{field}"
+            assert copy[group].attrs.asdict() == plate[group].attrs.asdict()
+            for name in plate[group].array_keys():
+                np.testing.assert_array_equal(copy[group][name][:], plate[group][name][:])
