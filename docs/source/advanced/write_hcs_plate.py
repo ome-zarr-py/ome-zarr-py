@@ -56,3 +56,11 @@ for wi, wp in enumerate(well_paths):
             axes="zyx",
             storage_options=dict(chunks=(1, size_xy, size_xy)),
         )
+
+# %% [markdown]
+# ## View a field
+#
+# Opening the plate root in napari with napari-ome-zarr shows a stitched
+# overview with the first field from each well. To view another field, open
+# its image group directly. For example, open
+# `test_ngff_plate.zarr/A/2/1` to view field `1` in well `A/2`.
