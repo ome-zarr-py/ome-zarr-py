@@ -1,5 +1,6 @@
 """Download validation must remain active under optimized Python."""
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -71,7 +72,8 @@ def test_download_validation(optimized, existing_output, tmp_path):
 
 
 @pytest.mark.parametrize("zarr_format", [2, 3])
-def test_download_plate(zarr_format, tmp_path):
+@pytest.mark.parametrize("source_kind", ["plate", "well"])
+def test_download_hcs(zarr_format, source_kind, tmp_path):
     import numpy as np
     import zarr
 
@@ -95,13 +97,29 @@ def test_download_plate(zarr_format, tmp_path):
             )
 
     output = tmp_path / "output"
-    download(str(plate_path), str(output))
-    copy = zarr.open_group(output / "plate.zarr", mode="r")
-    assert copy.attrs.asdict() == plate.attrs.asdict()
-    for path in wells:
-        assert copy[path].attrs.asdict() == plate[path].attrs.asdict()
+    if source_kind == "plate":
+        source = plate_path
+        expected = plate
+        datasets = wells
+    else:
+        source = plate_path / wells[0]
+        expected = plate[wells[0]]
+        datasets = [""]
+    download(os.path.relpath(source), str(output))
+    copy = zarr.open_group(output / source.name, mode="r")
+
+    assert copy.attrs.asdict() == expected.attrs.asdict()
+    for path in datasets:
+        copied_well = copy
+        expected_well = expected
+        if path:
+            row, column = path.split("/")
+            copied_well = copy[row][column]
+            expected_well = expected[row][column]
+        assert copied_well.attrs.asdict() == expected_well.attrs.asdict()
         for field in ["0", "1"]:
-            group = f"{path}/{field}"
-            assert copy[group].attrs.asdict() == plate[group].attrs.asdict()
-            for name in plate[group].array_keys():
-                np.testing.assert_array_equal(copy[group][name][:], plate[group][name][:])
+            assert copied_well[field].attrs.asdict() == expected_well[field].attrs.asdict()
+            for name in expected_well[field].array_keys():
+                np.testing.assert_array_equal(
+                    copied_well[field][name][:], expected_well[field][name][:]
+                )

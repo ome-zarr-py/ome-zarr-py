@@ -371,7 +371,11 @@ def download(input_path: str, output_dir: str = ".") -> None:
     nodes = list(_download_nodes(location))
     paths = [node_location.parts() for node_location, _ in nodes]
     if is_hcs:
-        hcs_parts = location.parts()
+        # ZarrLocation.create resolves local child paths. Give the root the
+        # same form when the caller supplies a relative path.
+        if isinstance(location.store, zarr.storage.LocalStore):
+            paths = [list(Path(*path).resolve().parts) for path in paths]
+        hcs_parts = paths[0]
         if any(path[: len(hcs_parts)] != hcs_parts for path in paths):
             raise ValueError("HCS group is outside the dataset")
     common = strip_common_prefix(paths)
