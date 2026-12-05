@@ -61,6 +61,7 @@ for wi, wp in enumerate(well_paths):
 # ## View a field
 #
 # Opening the plate root in napari with napari-ome-zarr shows a stitched
-# overview with the first field from each well. To view another field, open
-# its image group directly. For example, open
+# overview with the first field from each well. Zoom in to inspect a well
+# at higher resolution. To view another field, open its image group
+# directly. For example, open
 # `test_ngff_plate.zarr/A/2/1` to view field `1` in well `A/2`.
