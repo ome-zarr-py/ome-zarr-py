@@ -1335,6 +1335,7 @@ def write_labels(
         image=singlescale,
         scale_factors=scale_factors,
         method=method,
+        auto_parse_labels=False,
     )
     multiscales.image_label = image_label
     dask_delayed_jobs = multiscales.to_ome_zarr(
