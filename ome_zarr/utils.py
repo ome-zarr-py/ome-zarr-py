@@ -26,7 +26,7 @@ from RangeHTTPServer import RangeRequestHandler
 
 from . import USE_DASK_ARRAY_KWARGS, OMEZarrScene
 from .format import format_from_version
-from .io import parse_url
+from .io import ZarrLocation, parse_url
 from .reader import Multiscales, Node, Reader
 from .types import Any, JSONDict
 
@@ -324,11 +324,36 @@ def finder(input_path: str, port: int = 8000, dry_run=False) -> None:
     test(CORSRequestHandler, HTTPServer, port=port)
 
 
+def _download_nodes(location: ZarrLocation) -> Iterator[tuple[ZarrLocation, Node | None]]:
+    attrs = location.root_attrs
+    if "plate" in attrs:
+        children = attrs["plate"]["wells"]
+    elif "well" in attrs:
+        children = attrs["well"]["images"]
+    else:
+        for node in Reader(location)():
+            yield node.zarr, node
+        return
+
+    # Plate and well nodes in Reader are stitched views. Traverse the metadata
+    # instead so that all original field images are included.
+    yield location, None
+    for child in children:
+        path = child["path"]
+        if (
+            any(part in ("", ".", "..") for part in path.split("/"))
+            or any(c in path for c in ("\\", ":", "?", "#", "%"))
+        ):
+            raise ValueError(f"Invalid HCS group path: {path!r}")
+        yield from _download_nodes(location.create(path))
+
+
 def download(input_path: str, output_dir: str = ".") -> None:
     """Download an OME-Zarr from the given path.
 
     All :class:`Nodes <ome_utils.reader.Node>` that are found from the given path will
-    be included in the download.
+    be included in the download. For high-content screening data, all fields
+    listed by the plate or well metadata are included.
     """
     location = parse_url(input_path)
     if not location:
@@ -342,13 +367,17 @@ def download(input_path: str, output_dir: str = ".") -> None:
         scene.to_ome_zarr(Path(output_dir) / name, overwrite=True)
         return
 
-    reader = Reader(location)
-    nodes: list[Node] = list()
-    paths: list[list[str]] = list()
-    for node in reader():
-        nodes.append(node)
-        paths.append(node.zarr.parts())
-
+    is_hcs = "plate" in location.root_attrs or "well" in location.root_attrs
+    nodes = list(_download_nodes(location))
+    paths = [node_location.parts() for node_location, _ in nodes]
+    if is_hcs:
+        # ZarrLocation.create resolves local child paths. Give the root the
+        # same form when the caller supplies a relative path.
+        if isinstance(location.store, zarr.storage.LocalStore):
+            paths = [list(Path(*path).resolve().parts) for path in paths]
+        hcs_parts = paths[0]
+        if any(path[: len(hcs_parts)] != hcs_parts for path in paths):
+            raise ValueError("HCS group is outside the dataset")
     common = strip_common_prefix(paths)
     output_path = Path(output_dir)
     root_path = output_path / common
@@ -360,23 +389,36 @@ def download(input_path: str, output_dir: str = ".") -> None:
         print("  ", Path(*path))
     print(f"to {output_dir}")
 
-    for path, node in sorted(zip(paths, nodes)):
+    for path, (node_location, node) in sorted(zip(paths, nodes), key=lambda pair: pair[0]):
         target_path = output_path / Path(*path)
-        target_path.mkdir(parents=True)
 
-        # Use version etc...
-        version = node.zarr.version
-        fmt = format_from_version(version)
+        fmt = format_from_version(node_location.version)
 
         metadata: JSONDict = {}
-        node.write_metadata(metadata)
+        if node is None:
+            metadata = node_location.root_attrs
+        else:
+            node.write_metadata(metadata)
         if fmt.zarr_format == 3:
             # For zarr v3, we need to put metadata under "ome" namespace
             metadata = {"ome": metadata}
 
-        root = zarr.open_group(
-            target_path, mode="w", zarr_format=fmt.zarr_format, attributes=metadata
-        )
+        group_path = "/".join(path[1:]) if is_hcs else ""
+        if is_hcs:
+            root = zarr.open_group(
+                root_path,
+                mode="a",
+                path=group_path,
+                zarr_format=fmt.zarr_format,
+                attributes=metadata,
+            )
+        else:
+            target_path.mkdir(parents=True)
+            root = zarr.open_group(
+                target_path, mode="w", zarr_format=fmt.zarr_format, attributes=metadata
+            )
+        if node is None:
+            continue
 
         resolutions: list[da.core.Array]
         datasets: list[str]
@@ -408,10 +450,10 @@ def download(input_path: str, output_dir: str = ".") -> None:
                             da.to_zarr(
                                 arr=data,
                                 url=root.store,
-                                component=dataset,
+                                component=f"{group_path}/{dataset}" if group_path else dataset,
                                 **zarr_array_kwargs,
                             )
-            else:
+            elif not is_hcs:
                 # Assume a group that needs metadata, like labels
                 zarr.group(str(target_path))
 
