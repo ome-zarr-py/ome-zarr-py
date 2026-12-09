@@ -1,6 +1,7 @@
 """Utility methods for ome_zarr access."""
 
 import csv
+import errno
 import json
 import logging
 import os
@@ -264,7 +265,18 @@ def finder(input_path: str, port: int = 8000, dry_run=False) -> None:
         # write csv file into the dir we're serving from...
         bff_csv = os.path.join(input_path, "biofile_finder.csv")
 
-        with open(bff_csv, "w", newline="") as csvfile:
+        try:
+            csvfile = open(bff_csv, "w", newline="")
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            raise OSError(
+                error.errno,
+                f"ome_zarr finder needs write access to {os.fspath(input_path)!r}",
+                bff_csv,
+            ) from error
+
+        with csvfile:
             writer = csv.writer(csvfile, delimiter=",")
             writer.writerow(col_names)
             for zarr_img in zarrs:
