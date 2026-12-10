@@ -19,7 +19,7 @@ def parse_csv_value(value: str, col_type: str) -> str | float | int | bool:
         elif col_type == "l":
             rv = round(float(value))
         elif col_type == "b":
-            rv = bool(value)
+            rv = value.lower() in ("yes", "true", "t", "1")
     except ValueError:
         pass
     return rv
