@@ -13,7 +13,7 @@ import zarr
 from ome_zarr.cli import main
 from ome_zarr.format import CurrentFormat, FormatV04, FormatV05
 from ome_zarr.utils import find_multiscales, finder, strip_common_prefix, view
-from ome_zarr.writer import write_image, write_plate_metadata
+from ome_zarr.writer import write_image, write_labels, write_plate_metadata
 
 
 def directory_items(directory: Path):
@@ -131,6 +131,45 @@ class TestCli:
 
         result = zarr.open_array(output / "image.zarr" / "s0", mode="r")
         np.testing.assert_array_equal(result[:], image)
+
+    def test_csv_to_labels_parses_boolean_values(self, tmp_path):
+        store = tmp_path / "image.zarr"
+        csv_file = tmp_path / "flags.csv"
+        csv_file.write_text(
+            "id,reviewed\n1,false\n2,TRUE\n3,0\n4,yes\n", encoding="utf-8"
+        )
+        pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
+        fmt = FormatV04()
+        group = zarr.open_group(store, mode="w", zarr_format=fmt.zarr_format)
+        write_image(pixels, group, fmt=fmt, axes="yx", scale_factors=())
+        write_labels(
+            pixels,
+            group,
+            "0",
+            fmt=fmt,
+            axes="yx",
+            scale_factors=(),
+            label_metadata={
+                "properties": [{"label-value": label} for label in range(1, 5)]
+            },
+        )
+
+        main(
+            [
+                "csv_to_labels",
+                str(csv_file),
+                "id",
+                "reviewed#b",
+                str(store),
+                "label-value",
+            ]
+        )
+
+        stored = zarr.open_group(store, mode="r")
+        properties = stored["labels/0"].attrs["image-label"]["properties"]
+        reviewed = [prop["reviewed"] for prop in properties]
+        assert reviewed == [False, True, False, True]
+        assert all(isinstance(flag, bool) for flag in reviewed)
 
     def test_s3_info(self, s3_address):
         main(["info", s3_address])
