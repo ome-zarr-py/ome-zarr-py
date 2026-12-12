@@ -4,9 +4,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import zarr
-from zarr.storage import LocalStore, MemoryStore, StorePath, ZipStore
+from zarr.storage import LocalStore, MemoryStore, StorePath, WrapperStore, ZipStore
 
-from ome_zarr import OMEZarrImage, OMEZarrMultiscale
+from ome_zarr import OMEZarrImage, OMEZarrLabels, OMEZarrMultiscale
 from ome_zarr.data import create_zarr
 from ome_zarr.io import ZarrLocation, parse_url
 from ome_zarr.reader import Reader
@@ -115,6 +115,40 @@ def test_class_writer_on_a_store():
         zarr.open_group(store, path="images/img", mode="r")
     )
     np.testing.assert_array_equal(np.asarray(read_back.images[0].data), IMAGE)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["", "images/img", "C:group"],
+    ids=["root", "nested", "memory_key_with_colon"],
+)
+def test_reader_follows_label_source_in_store(prefix):
+    store = MemoryStore()
+    target = StorePath(store, prefix)
+    labels = OMEZarrLabels(
+        image=OMEZarrImage(data=(IMAGE > 100).astype("uint8"), axes="yx"),
+        scale_factors=[],
+    )
+    multiscale = OMEZarrMultiscale(
+        image=OMEZarrImage(data=IMAGE, axes="yx"),
+        scale_factors=[],
+        labels={"cells": labels},
+    )
+    multiscale.to_ome_zarr(target)
+
+    label_path = "/".join(part for part in (prefix, "labels/cells") if part)
+    location = ZarrLocation(StorePath(store, label_path))
+    assert location.root_attrs["image-label"]["source"]["image"] == "../.."
+    nodes = [node for node in Reader(location)() if node.data]
+    assert [node.zarr.path for node in nodes] == [prefix, label_path]
+    np.testing.assert_array_equal(np.asarray(nodes[0].data[0]), IMAGE)
+    np.testing.assert_array_equal(np.asarray(nodes[1].data[0]), IMAGE > 100)
+
+
+def test_parent_reference_requires_relative_store_key():
+    location = ZarrLocation(StorePath(WrapperStore(MemoryStore()), "images"))
+    with pytest.raises(ValueError, match="must resolve to a relative store key"):
+        location.create("../C:group")
 
 
 def test_read_from_a_zip(tmp_path):
