@@ -4,13 +4,14 @@ Primary entry point is the :func:`~ome_zarr.io.parse_url` method.
 """
 
 import logging
-from pathlib import Path
+import posixpath
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urljoin
 
 import dask.array as da
 import zarr
 from zarr.abc.store import Store
-from zarr.storage import FsspecStore, LocalStore, StoreLike, StorePath
+from zarr.storage import FsspecStore, LocalStore, MemoryStore, StoreLike, StorePath
 
 from .format import CurrentFormat, Format, detect_format
 from .types import JSONDict
@@ -188,7 +189,21 @@ class ZarrLocation:
     def create(self, path: str) -> "ZarrLocation":
         """Create a new Zarr location for the given path."""
         if self.__prefix is not None:
-            child = StorePath(self.__store, self._inner(path))
+            key = self._inner(path)
+            if ".." in key.split("/"):
+                # OME-Zarr references can name parent groups, but StorePath needs a key.
+                key = posixpath.normpath(key.lstrip("/"))
+                # Only the built-in MemoryStore is known to use keys verbatim.
+                if (
+                    type(self.__store) is not MemoryStore
+                    and PureWindowsPath(key).anchor
+                ):
+                    raise ValueError(
+                        "Parent reference must resolve to a relative store key"
+                    )
+                if key == ".":
+                    key = ""
+            child = StorePath(self.__store, key)
             return self.__class__(child, mode=self.__mode, fmt=self.__fmt)
         subpath = self.subpath(path)
         LOGGER.debug("open(%s(%s))", self.__class__.__name__, subpath)
