@@ -10,6 +10,7 @@ import dask.array as da
 import numpy as np
 import zarr
 from numcodecs import Blosc
+from ome_zarr_models.common.image_label_types import LabelBase
 from zarr.storage import StoreLike
 
 from . import USE_DASK_ARRAY_KWARGS
@@ -1319,6 +1320,8 @@ def write_labels(
         method = Methods.NEAREST
 
     image_label = metadata.get("image-label")
+    if isinstance(image_label, dict):
+        image_label = LabelBase.model_validate(image_label)
 
     if coordinate_transformations is not None:
         msg = (
@@ -1331,10 +1334,12 @@ def write_labels(
     singlescale = OMEZarrImage(
         data=labels, axes=dims, name=name, scale=scale, axes_units=axes_units
     )
+    # image-label is set below, so don't read the labels to build it
     multiscales = OMEZarrLabels(
         image=singlescale,
         scale_factors=scale_factors,
         method=method,
+        auto_parse_labels=False,
     )
     multiscales.image_label = image_label
     dask_delayed_jobs = multiscales.to_ome_zarr(
