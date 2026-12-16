@@ -133,20 +133,17 @@ class TestCli:
         result = zarr.open_array(output / "image.zarr" / "s0", mode="r")
         np.testing.assert_array_equal(result[:], image)
 
-    @pytest.mark.parametrize("value", ["notfalse", "", "2"])
+    @pytest.mark.parametrize("value", ["yes", "no", "t", "f", "1", "0", "notfalse", ""])
     def test_invalid_csv_boolean(self, value):
         with pytest.raises(ValueError, match="Invalid boolean"):
             parse_csv_value(value, "b")
 
-    @pytest.mark.parametrize(
-        "values",
-        [("false", "TRUE", "0", "yes"), ("NO", "t", "F", "1")],
-    )
-    def test_csv_to_labels_parses_boolean_values(self, tmp_path, values):
+    def test_csv_to_labels_parses_boolean_values(self, tmp_path):
         store = tmp_path / "image.zarr"
         csv_file = tmp_path / "flags.csv"
-        rows = "".join(f"{i},{value}\n" for i, value in enumerate(values, 1))
-        csv_file.write_text("id,reviewed\n" + rows, encoding="utf-8")
+        csv_file.write_text(
+            "id,reviewed\n1,false\n2,TRUE\n3,FaLsE\n4,true\n", encoding="utf-8"
+        )
         pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
         fmt = FormatV04()
         group = zarr.open_group(store, mode="w", zarr_format=fmt.zarr_format)
