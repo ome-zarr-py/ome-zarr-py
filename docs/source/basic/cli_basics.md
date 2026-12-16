@@ -144,7 +144,9 @@ to specify the data-type for each column (string by default).
  - `d`: `DoubleColumn`, for floating point numbers
  - `l`: `LongColumn`, for integer numbers
  - `s`: `StringColumn`, for text
- - `b`: `BoolColumn`, for true/false
+ - `b`: `BoolColumn`, accepts only `true` and `false` (case-insensitive).
+   Other values, including `1`, `0` and empty cells, raise a `ValueError` before
+   any label properties are written.
 
 Use e.g. `#d` as a suffix in the column name to denote a `float` column, no spaces etc.:
 

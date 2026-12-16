@@ -12,14 +12,18 @@ COLUMN_TYPES = ["d", "l", "s", "b"]
 
 def parse_csv_value(value: str, col_type: str) -> str | float | int | bool:
     """Parse string value from csv, according to COLUMN_TYPES"""
+    if col_type == "b":
+        normalized = value.lower()
+        if normalized not in ("true", "false"):
+            raise ValueError(f"Invalid boolean value {value!r}: expected true or false")
+        return normalized == "true"
+
     rv: str | float | int | bool = value
     try:
         if col_type == "d":
             rv = float(value)
         elif col_type == "l":
             rv = round(float(value))
-        elif col_type == "b":
-            rv = bool(value)
     except ValueError:
         pass
     return rv
