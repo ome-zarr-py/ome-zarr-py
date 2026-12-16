@@ -11,6 +11,7 @@ import pytest
 import zarr
 
 from ome_zarr.cli import main
+from ome_zarr.csv import parse_csv_value
 from ome_zarr.format import CurrentFormat, FormatV04, FormatV05
 from ome_zarr.utils import find_multiscales, finder, strip_common_prefix, view
 from ome_zarr.writer import write_image, write_labels, write_plate_metadata
@@ -132,12 +133,20 @@ class TestCli:
         result = zarr.open_array(output / "image.zarr" / "s0", mode="r")
         np.testing.assert_array_equal(result[:], image)
 
-    def test_csv_to_labels_parses_boolean_values(self, tmp_path):
+    @pytest.mark.parametrize("value", ["notfalse", "", "2"])
+    def test_invalid_csv_boolean(self, value):
+        with pytest.raises(ValueError, match="Invalid boolean"):
+            parse_csv_value(value, "b")
+
+    @pytest.mark.parametrize(
+        "values",
+        [("false", "TRUE", "0", "yes"), ("NO", "t", "F", "1")],
+    )
+    def test_csv_to_labels_parses_boolean_values(self, tmp_path, values):
         store = tmp_path / "image.zarr"
         csv_file = tmp_path / "flags.csv"
-        csv_file.write_text(
-            "id,reviewed\n1,false\n2,TRUE\n3,0\n4,yes\n", encoding="utf-8"
-        )
+        rows = "".join(f"{i},{value}\n" for i, value in enumerate(values, 1))
+        csv_file.write_text("id,reviewed\n" + rows, encoding="utf-8")
         pixels = np.array([[1, 2], [3, 4]], dtype=np.uint16)
         fmt = FormatV04()
         group = zarr.open_group(store, mode="w", zarr_format=fmt.zarr_format)
