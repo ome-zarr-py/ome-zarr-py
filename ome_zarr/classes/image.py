@@ -10,30 +10,22 @@ from typing import Any, Literal, cast
 import dask.array as da
 import numpy as np
 import zarr
-from ome_zarr_models.common.image_label_types import LabelBase as Label
-from ome_zarr_models.common.omero import Omero
-from ome_zarr_models.v05.multiscales import (
-    Multiscale as MultiscaleV05,
-)
-from ome_zarr_models.v06.coordinate_transforms import (
-    AnyTransform,
+from pydantic import ValidationError
+from yaozarrs import convert_version, v04, v05
+from yaozarrs.v06 import (
     Axis,
     CoordinateSystem,
-    CoordinateSystemIdentifier,
-    Identity,
-    Scale,
-    Translation,
-)
-from ome_zarr_models.v06.coordinate_transforms import (
-    Sequence as TransformSequence,
-)
-from ome_zarr_models.v06.multiscales import (
+    CoordinateSystemRef,
+    CoordinateTransformation,
     Dataset,
+    IdentityTransformation,
+    ImageLabel,
+    Omero,
+    ScaleTransformation,
+    SequenceTransformation,
+    TranslationTransformation,
 )
-from ome_zarr_models.v06.multiscales import (
-    Multiscale as MultiscaleV06,
-)
-from pydantic import ValidationError
+from yaozarrs.v06 import Multiscale as MultiscaleV06
 from zarr.storage import StoreLike
 
 from ome_zarr.scale import Methods
@@ -54,6 +46,23 @@ DEFAULT_COLORS = [
     "800080",  # purple
     "008000",  # dark green
 ]
+
+
+def _downgrade(
+    metadata: MultiscaleV06, version: Literal["0.4", "0.5"]
+) -> v04.Multiscale | v05.Multiscale:
+    """Convert v0.6 metadata to an older version, dropping `discrete` silently."""
+    systems = [
+        cs.model_copy(
+            update={
+                "axes": [ax.model_copy(update={"discrete": None}) for ax in cs.axes]
+            }
+        )
+        for cs in metadata.coordinateSystems
+    ]
+    return convert_version(
+        metadata.model_copy(update={"coordinateSystems": systems}), version
+    )
 
 
 @dataclass
@@ -163,7 +172,7 @@ class OMEZarrMultiscaleBase:
         self,
         image: OMEZarrImage,
         scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = None,
-        coordinate_transformations: tuple[AnyTransform, ...] | None = None,
+        coordinate_transformations: tuple[CoordinateTransformation, ...] | None = None,
         coordinate_systems: list[CoordinateSystem] | None = None,
         method: str | Methods | None = Methods.RESIZE,
         default_coordinate_system_name: str = "physical",
@@ -226,16 +235,18 @@ class OMEZarrMultiscaleBase:
                 )
             )
 
-            transforms = TransformSequence(
+            transforms = SequenceTransformation(
                 transformations=(
-                    Scale(type="scale", scale=tuple(level_scale.values())),
-                    Translation(
+                    ScaleTransformation(
+                        type="scale", scale=tuple(level_scale.values())
+                    ),
+                    TranslationTransformation(
                         type="translation",
                         translation=tuple(translations[idx].values()),
                     ),
                 ),
-                input=CoordinateSystemIdentifier(path=f"s{idx}"),
-                output=CoordinateSystemIdentifier(name=default_coordinate_system_name),
+                input=CoordinateSystemRef(path=f"s{idx}"),
+                output=CoordinateSystemRef(name=default_coordinate_system_name),
             )
             datasets.append(
                 Dataset(path=f"s{idx}", coordinateTransformations=(transforms,)),
@@ -265,7 +276,6 @@ class OMEZarrMultiscaleBase:
         # parse additional coordinate systems, if passed
         additional_cs: list[CoordinateSystem] = []
         if coordinate_systems is not None:
-            # coerce coordinate_systems to ozmp object if passed as dict
             additional_cs = []
             for idx, cs in enumerate(coordinate_systems):
                 additional_cs.append(cs)
@@ -277,7 +287,7 @@ class OMEZarrMultiscaleBase:
             ),
         ] + additional_cs
 
-        # coerce coordinate_transformations to ozmp object if passed as dict
+        # parse additional coordinate transformations, if passed
         transforms = None
         if coordinate_transformations is not None:
             transforms = []
@@ -325,7 +335,8 @@ class OMEZarrMultiscaleBase:
             coordinateSystems=tuple(coordinate_systems),
             datasets=tuple(datasets),
             name=image.name,
-            coordinateTransformations=transforms,
+            # an empty list isn't valid
+            coordinateTransformations=transforms or None,
         )
 
     def to_ome_zarr(
@@ -415,17 +426,15 @@ class OMEZarrMultiscaleBase:
                 update={"input": transform.input.model_copy(update={"path": path})}
             )
             dataset = ds.model_copy(
-                update={"path": path, "coordinateTransformations": (transform,)}
+                update={"path": path, "coordinateTransformations": [transform]}
             )
             write_datasets.append(dataset)
 
-        write_metadata = self.metadata.model_copy(
-            update={"datasets": tuple(write_datasets)}
-        )
+        write_metadata = self.metadata.model_copy(update={"datasets": write_datasets})
 
         if version == "0.4":
             # in v0.4, metadata is stored under "multiscales" attribute
-            metadata_dict = write_metadata.to_version("0.4").model_dump(by_alias=True)
+            metadata_dict = _downgrade(write_metadata, "0.4").model_dump()
             metadata_dict = _recursive_pop_nones(metadata_dict)
             metadata_dict["version"] = version
             group.attrs["multiscales"] = [metadata_dict]
@@ -434,9 +443,7 @@ class OMEZarrMultiscaleBase:
             metadata_dict = {
                 "version": version,
                 "multiscales": [
-                    _recursive_pop_nones(
-                        write_metadata.to_version("0.5").model_dump(by_alias=True)
-                    )
+                    _recursive_pop_nones(_downgrade(write_metadata, "0.5").model_dump())
                 ],
             }
 
@@ -445,9 +452,7 @@ class OMEZarrMultiscaleBase:
         elif version == "0.6":
             metadata_dict = {
                 "version": version,
-                "multiscales": [
-                    _recursive_pop_nones(write_metadata.model_dump(by_alias=True))
-                ],
+                "multiscales": [_recursive_pop_nones(write_metadata.model_dump())],
             }
             group.attrs["ome"] = metadata_dict
 
@@ -504,8 +509,6 @@ class OMEZarrMultiscaleBase:
         # allow compatibility with 0.4.dev-spatialdata store
         # not intended for other/future versions beyond 0.5
         elif version.startswith("0.4"):
-            from ome_zarr_models.v04.multiscales import Multiscale as Multiscalev04
-
             metadata_json = cast(dict, group.attrs.get("multiscales", [None])[0])
             if metadata_json is None:
                 raise ValueError(
@@ -514,7 +517,11 @@ class OMEZarrMultiscaleBase:
                     "is currently not supported."
                 )
 
-            metadata = Multiscalev04.model_validate(metadata_json).to_version("0.6")
+            metadata = convert_version(
+                v04.Multiscale.model_validate(metadata_json),
+                "0.6",
+                coordinate_system="physical",
+            )
 
             if "image-label" in group.attrs:
                 is_label = True
@@ -522,8 +529,6 @@ class OMEZarrMultiscaleBase:
         # allow compatibility with 0.5.dev-spatialdata store
         # not intended for other/future versions beyond 0.5
         elif version.startswith("0.5"):
-            from ome_zarr_models.v05.multiscales import Multiscale as Multiscalev05
-
             ome_attrs = cast(dict[str, Any], group.attrs.get("ome", {}))
             metadata_json = ome_attrs.get("multiscales", [None])[0]
 
@@ -534,7 +539,11 @@ class OMEZarrMultiscaleBase:
                     "is currently not supported."
                 )
 
-            metadata = Multiscalev05.model_validate(metadata_json).to_version("0.6")
+            metadata = convert_version(
+                v05.Multiscale.model_validate(metadata_json),
+                "0.6",
+                coordinate_system="physical",
+            )
 
             if "image-label" in ome_attrs:
                 is_label = True
@@ -567,11 +576,11 @@ class OMEZarrMultiscaleBase:
 
             cs = metadata.intrinsic_coordinate_system
 
-            if isinstance(transform, Scale):
+            if isinstance(transform, ScaleTransformation):
                 scale = transform.scale
-            elif isinstance(transform, Identity):
+            elif isinstance(transform, IdentityTransformation):
                 scale = tuple(1.0 for _ in cs.axes)
-            elif isinstance(transform, TransformSequence):
+            elif isinstance(transform, SequenceTransformation):
                 scale = transform.transformations[0].scale
 
             # Filter out axes with no unit, and set to None if empty
@@ -629,7 +638,7 @@ class OMEZarrMultiscaleBase:
 
     @abstractmethod
     def _get_descendant_coordinate_system(
-        self, csid: CoordinateSystemIdentifier
+        self, csid: CoordinateSystemRef
     ) -> CoordinateSystem | None: ...
 
     def _write_additional_meta_data(
@@ -652,7 +661,7 @@ class OMEZarrMultiscaleBase:
         return []
 
     @staticmethod
-    def _read_legacy_metadata(group, version: str) -> MultiscaleV05:
+    def _read_legacy_metadata(group, version: str) -> MultiscaleV06:
         """Read metadata from legacy OME-Zarr versions (0.1, 0.2, 0.3)."""
 
         metadata_json = cast(dict[str, Any], group.attrs.get("multiscales", [None])[0])
@@ -685,12 +694,12 @@ class OMEZarrMultiscaleBase:
 
             path = ds.get("path", f"s{idx}")
             if idx == 0:
-                transforms: tuple[Scale | Translation, ...] = (
-                    Scale(
+                transforms: tuple[ScaleTransformation | SequenceTransformation, ...] = (
+                    ScaleTransformation(
                         type="scale",
                         scale=scale_level,
-                        input=CoordinateSystemIdentifier(path=path),
-                        output=CoordinateSystemIdentifier(name="physical"),
+                        input=CoordinateSystemRef(path=path),
+                        output=CoordinateSystemRef(name="physical"),
                     ),
                 )
             else:
@@ -699,13 +708,15 @@ class OMEZarrMultiscaleBase:
                     for s in axes
                 ]
                 transforms = (
-                    TransformSequence(
+                    SequenceTransformation(
                         transformations=(
-                            Scale(type="scale", scale=scale_level),
-                            Translation(type="translation", translation=translate),
+                            ScaleTransformation(type="scale", scale=scale_level),
+                            TranslationTransformation(
+                                type="translation", translation=translate
+                            ),
                         ),
-                        input=CoordinateSystemIdentifier(path=path),
-                        output=CoordinateSystemIdentifier(name="physical"),
+                        input=CoordinateSystemRef(path=path),
+                        output=CoordinateSystemRef(name="physical"),
                     ),
                 )
 
@@ -765,9 +776,9 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         Default is (2, 4, 8, 16).
     method : ome_zarr.scale.Methods | str | None
         Rescaling method to use when generating pyramid levels. Default is Methods.RESIZE.
-    coordinate_transformations : list[ome_zarr_models.v05.multiscales.AnyTransform] | list[dict[str, Any]] | None
+    coordinate_transformations : list[yaozarrs.v06.CoordinateTransformation] | list[dict[str, Any]] | None
         Additional coordinate transformations to include in the metadata for each level.
-    coordinate_systems : list[ome_zarr_models.v05.multiscales.CoordinateSystem] | list[dict[str, Any]] | None
+    coordinate_systems : list[yaozarrs.v06.CoordinateSystem] | list[dict[str, Any]] | None
         Additional coordinate systems to include in the metadata. Each coordinate system
         can be passed as a CoordinateSystem instance or as a dict with the appropriate fields.
     default_coordinate_system_name : str
@@ -794,7 +805,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         List of images at each pyramid level.
     labels : dict[str, OMEZarrLabels] | None
         Dictionary mapping label names to OMEZarrLabels instances, or None if no labels are associated.
-    metadata : ome_zarr_models.v05.multiscales.Multiscale
+    metadata : yaozarrs.v06.Multiscale
         The OME-Zarr metadata associated with this multiscale image,
         stored as a Pydantic model instance.
         Automatically created upon instantiation of the class.
@@ -831,7 +842,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         image: OMEZarrImage,
         scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = None,
         method: str | Methods | None = Methods.RESIZE,
-        coordinate_transformations: tuple[AnyTransform, ...] | None = None,
+        coordinate_transformations: tuple[CoordinateTransformation, ...] | None = None,
         coordinate_systems: list[CoordinateSystem] | None = None,
         default_coordinate_system_name: str = "physical",
         labels: (
@@ -1005,7 +1016,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
             LOGGER.warning("Failed to validate Omero metadata: %s", e)
 
     def _get_descendant_coordinate_system(
-        self, csid: CoordinateSystemIdentifier
+        self, csid: CoordinateSystemRef
     ) -> CoordinateSystem | None:
         """Find a coordinate system belonging either to this image,
         or a label below it.
@@ -1148,9 +1159,9 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
     ----------
     images : list[OMEZarrImage]
         List of label images at each pyramid level.
-    image_label : Label | None
+    image_label : ImageLabel | None
         Optional image-label metadata for rendering label images, or None if not provided.
-    metadata : ome_zarr_models.v05.multiscales.Multiscale
+    metadata : yaozarrs.v06.Multiscale
         The OME-Zarr metadata associated with this multiscale image,
         stored as a Pydantic model instance.
         Automatically created upon instantiation of the class.
@@ -1161,7 +1172,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             Get information about a coordinate system defined on this multiscale.
     """
 
-    _image_label: Label | None
+    _image_label: ImageLabel | None
 
     def __init__(
         self,
@@ -1203,7 +1214,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             for label in label_values
         ]
 
-        self._image_label = Label.model_validate(
+        self._image_label = ImageLabel.model_validate(
             {
                 "colors": colors,
                 "source": {"image": "../.."},
@@ -1212,7 +1223,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         )
 
     def _get_descendant_coordinate_system(
-        self, csid: CoordinateSystemIdentifier
+        self, csid: CoordinateSystemRef
     ) -> CoordinateSystem | None:
         """Get a coordinate system.
 
@@ -1225,30 +1236,30 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         return self.get_local_coordinate_system(csid.name)
 
     @property
-    def image_label(self) -> Label | None:
+    def image_label(self) -> ImageLabel | None:
         """
         Get the image label metadata associated with this multiscale image.
 
         Returns
         -------
-        ome_zarr_models.common.image_label_types.LabelBase | None
+        yaozarrs.v06.ImageLabel | None
             The image label metadata if available, otherwise `None`.
         """
         return self._image_label
 
     @image_label.setter
-    def image_label(self, value: Label | None):
+    def image_label(self, value: ImageLabel | None):
         """
         Set the image label metadata.
 
         Parameters
         ----------
-        value : ome_zarr_models.common.image_label_types.LabelBase | None
-            The new image label metadata to set. Must be an instance of `LabelBase` or `None`.
+        value : yaozarrs.v06.ImageLabel | None
+            The new image label metadata to set. Must be an instance of `ImageLabel` or `None`.
         """
-        if value is not None and not isinstance(value, Label):
+        if value is not None and not isinstance(value, ImageLabel):
             raise TypeError(
-                f"Expected an instance of Label or None, received {type(value)}"
+                f"Expected an instance of ImageLabel or None, received {type(value)}"
             )
         self._image_label = value
 
@@ -1261,7 +1272,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         overwrite: bool = False,
     ) -> list:
 
-        if self._image_label is not None and isinstance(self._image_label, Label):
+        if self._image_label is not None and isinstance(self._image_label, ImageLabel):
             if version == "0.4":
                 image_label_meta = self._image_label.model_dump(
                     exclude_none=True, by_alias=True
@@ -1309,6 +1320,6 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
         if image_label_dict is not None:
             try:
-                self._image_label = Label.model_validate(image_label_dict)
+                self._image_label = ImageLabel.model_validate(image_label_dict)
             except ValidationError as e:
                 LOGGER.warning("Invalid image-label metadata: %s", e)

@@ -336,7 +336,7 @@ def download(input_path: str, output_dir: str = ".") -> None:
 
     if "scene" in location.root_attrs:
         # ponytail: scene coordinate systems/axes vary by version; the
-        # ome_zarr_models-backed OMEZarrScene already handles this round-trip.
+        # yaozarrs-backed OMEZarrScene already handles this round-trip.
         name = Path(location.path).name or "scene.zarr"
         scene = OMEZarrScene.from_ome_zarr(location.store)
         scene.to_ome_zarr(Path(output_dir) / name, overwrite=True)

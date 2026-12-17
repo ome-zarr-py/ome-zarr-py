@@ -7,8 +7,8 @@
 
 # %%
 import numpy as np
-from ome_zarr_models.v06.coordinate_transforms import CoordinateSystem, Rotation
 from skimage.data import human_mitosis
+from yaozarrs.v06 import CoordinateSystem, RotationTransformation
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale
 
@@ -51,7 +51,7 @@ ms.metadata.coordinateSystems
 # ```
 
 # %%
-rotation_transform = Rotation.model_validate({
+rotation_transform = RotationTransformation.model_validate({
     "type": "rotation",
     "rotation": [
         [np.cos(np.pi/4), -np.sin(np.pi/4)],

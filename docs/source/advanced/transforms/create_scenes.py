@@ -6,8 +6,8 @@
 # This tutorial demonstrates basic usage around writing and reading [Ngff Scenes](https://ngff.openmicroscopy.org/specifications/dev/index.html#scene-metadata) using the `OMEZarrScene` class.
 
 # %%
-from ome_zarr_models.v06.coordinate_transforms import CoordinateSystem, Translation
 from skimage import data
+from yaozarrs.v06 import CoordinateSystem, TranslationTransformation
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 
@@ -64,25 +64,25 @@ coordinate_system = CoordinateSystem.model_validate({
 
 # %%
 coordinate_transformations = [
-    Translation.model_validate({
+    TranslationTransformation.model_validate({
         "type": "translation",
         "translation": [0, 0],
         "input": {"path": "img1", "name": "physical"},
         "output": {"name": "world"},
     }),
-    Translation.model_validate({
+    TranslationTransformation.model_validate({
         "type": "translation",
         "translation": [256, 0],
         "input": {"path": "img2", "name": "physical"},
         "output": {"name": "world"},
     }),
-    Translation.model_validate({
+    TranslationTransformation.model_validate({
         "type": "translation",
         "translation": [0, 256],
         "input": {"path": "img3", "name": "physical"},
         "output": {"name": "world"},
     }),
-    Translation.model_validate({
+    TranslationTransformation.model_validate({
         "type": "translation",
         "translation": [256, 256],
         "input": {"path": "img4", "name": "physical"},
