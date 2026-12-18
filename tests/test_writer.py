@@ -2197,6 +2197,31 @@ class TestLabelWriter:
             img_path, label_name, label_data, fmt, shape, transformations, scale
         )
 
+    def test_write_labels_does_not_read_labels(self, monkeypatch):
+        # image-label comes from the arguments, so writing must not run a
+        # unique pass over the full-resolution labels (also with compute=False)
+        def fail(*args, **kwargs):
+            raise AssertionError("da.unique called")
+
+        monkeypatch.setattr(da, "unique", fail)
+        labels = da.random.randint(0, 50, (256, 256), chunks=128).astype("uint16")
+        jobs = write_labels(labels, self.root_v3, name="lazy", axes="yx", compute=False)
+        assert jobs
+        write_labels(labels, self.root_v3, name="eager", axes="yx")
+
+    def test_write_labels_image_label_dict(self):
+        colors = [{"label-value": 1, "rgba": [255, 0, 0, 255]}]
+        labels = np.zeros((64, 64), dtype=np.uint8)
+        write_labels(
+            labels,
+            self.root_v3,
+            name="cells",
+            axes="yx",
+            **{"image-label": {"colors": colors}},
+        )
+        image_label = self.root_v3["labels/cells"].attrs["ome"]["image-label"]
+        assert image_label["colors"] == colors
+
     @pytest.mark.parametrize(
         "fmt",
         (pytest.param(FormatV04(), id="V04"), pytest.param(FormatV05(), id="V05")),
