@@ -1,6 +1,7 @@
 import json
 import pathlib
 import re
+from contextlib import nullcontext
 from typing import Any
 
 import dask.array as da
@@ -9,6 +10,7 @@ import pytest
 import zarr
 from dask import persist
 from numcodecs import Blosc
+from ome_zarr_models.common.image_label_types import LabelBase
 from ome_zarr_models.v04 import HCS as Models04HCS
 from ome_zarr_models.v04 import Image as Models04Image
 from ome_zarr_models.v04 import Labels as Models04Labels
@@ -2196,6 +2198,57 @@ class TestLabelWriter:
         self.verify_label_data(
             img_path, label_name, label_data, fmt, shape, transformations, scale
         )
+
+    def test_write_labels_does_not_read_labels(self, monkeypatch):
+        # image-label comes from the arguments, so writing must not run a
+        # unique pass over the full-resolution labels (also with compute=False)
+        def fail(*args, **kwargs):
+            raise AssertionError("da.unique called")
+
+        monkeypatch.setattr(da, "unique", fail)
+        labels = da.random.randint(0, 50, (256, 256), chunks=128).astype("uint16")
+        jobs = write_labels(labels, self.root_v3, name="lazy", axes="yx", compute=False)
+        assert jobs
+        write_labels(labels, self.root_v3, name="eager", axes="yx")
+
+    @pytest.mark.parametrize(
+        "as_dict, in_metadata, warning",
+        [
+            (False, False, None),
+            (True, False, "as a dict"),
+            (False, True, "in `\\*\\*metadata`"),
+        ],
+    )
+    def test_write_labels_image_label(self, as_dict, in_metadata, warning):
+        colors = [{"label-value": 1, "rgba": [255, 0, 0, 255]}]
+        image_label = {"colors": colors}
+        if not as_dict:
+            image_label = LabelBase.model_validate(image_label)
+        if in_metadata:
+            kwargs = {"image-label": image_label}
+        else:
+            kwargs = {"image_label": image_label}
+        if warning is None:
+            context = nullcontext()
+        else:
+            context = pytest.warns(DeprecationWarning, match=warning)
+        labels = np.zeros((64, 64), dtype=np.uint8)
+        with context:
+            write_labels(labels, self.root_v3, name="cells", axes="yx", **kwargs)
+        written = self.root_v3["labels/cells"].attrs["ome"]["image-label"]
+        assert written["colors"] == colors
+
+    def test_write_labels_image_label_twice(self):
+        image_label = LabelBase.model_validate({"colors": []})
+        labels = np.zeros((64, 64), dtype=np.uint8)
+        with pytest.raises(TypeError, match="not both"):
+            write_labels(
+                labels,
+                self.root_v3,
+                axes="yx",
+                image_label=image_label,
+                **{"image-label": image_label},
+            )
 
     @pytest.mark.parametrize(
         "fmt",
