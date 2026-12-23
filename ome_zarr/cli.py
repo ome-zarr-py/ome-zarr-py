@@ -208,7 +208,9 @@ def main(args: list[str] | None = None) -> None:
         help="csv column name containing ID for identifying label properties to update",
     )
     parser_csv_to_labels.add_argument(
-        "csv_keys", help="Comma-separated list of columns to read from csv to zarr"
+        "csv_keys",
+        help="Comma-separated list of CSV columns. Columns marked #b accept only "
+        "true or false (case-insensitive).",
     )
     parser_csv_to_labels.add_argument(
         "zarr_path", help="path to local zarr plate or image"
