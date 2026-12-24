@@ -13,7 +13,12 @@ import zarr
 from ome_zarr.cli import main
 from ome_zarr.format import CurrentFormat, FormatV04, FormatV05
 from ome_zarr.utils import find_multiscales, finder, strip_common_prefix, view
-from ome_zarr.writer import write_image, write_plate_metadata
+from ome_zarr.writer import (
+    write_image,
+    write_labels,
+    write_plate_metadata,
+    write_well_metadata,
+)
 
 
 def directory_items(directory: Path):
@@ -131,6 +136,54 @@ class TestCli:
 
         result = zarr.open_array(output / "image.zarr" / "s0", mode="r")
         np.testing.assert_array_equal(result[:], image)
+
+    @pytest.mark.parametrize(
+        "fmt",
+        (pytest.param(FormatV04(), id="V04"), pytest.param(FormatV05(), id="V05")),
+    )
+    @pytest.mark.parametrize("plate", (False, True))
+    def test_csv_to_labels(self, tmp_path, fmt, plate):
+        zarr_path = tmp_path / "data.zarr"
+        root = zarr.open_group(zarr_path, mode="w", zarr_format=fmt.zarr_format)
+        image_path = zarr_path
+        image = root
+        if plate:
+            write_plate_metadata(root, ["A"], ["1"], ["A/1"], fmt=fmt)
+            well = root.require_group("A/1")
+            write_well_metadata(well, ["0"], fmt=fmt)
+            image = well.require_group("0")
+            image_path = zarr_path / "A" / "1" / "0"
+        data = np.zeros((8, 8), dtype=np.uint8)
+        data[:4] = 1
+        data[4:] = 2
+        write_image(data, image, axes="yx", fmt=fmt, scale_factors=())
+        write_labels(
+            data,
+            image,
+            name="0",
+            axes="yx",
+            fmt=fmt,
+            scale_factors=(),
+            label_metadata={
+                "properties": [
+                    {"label-value": 1, "cell_id": 10},
+                    {"label-value": 2, "cell_id": 20},
+                ]
+            },
+        )
+        csv_path = tmp_path / "props.csv"
+        csv_path.write_text("cell_id,area,name\n10,1.5,a\n20,2.5,b\n")
+
+        args = ["csv_to_labels", str(csv_path), "cell_id", "area#d,name"]
+        main([*args, str(zarr_path), "cell_id"])
+
+        attrs = zarr.open_group(image_path / "labels" / "0", mode="r").attrs.asdict()
+        if fmt.zarr_format == 3:
+            attrs = attrs["ome"]
+        assert attrs["image-label"]["properties"] == [
+            {"label-value": 1, "cell_id": 10, "area": 1.5, "name": "a"},
+            {"label-value": 2, "cell_id": 20, "area": 2.5, "name": "b"},
+        ]
 
     def test_s3_info(self, s3_address):
         main(["info", s3_address])

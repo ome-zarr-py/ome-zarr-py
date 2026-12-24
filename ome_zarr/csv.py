@@ -104,6 +104,8 @@ def dict_to_zarr(
 
     root = zarr.open_group(zarr_path)
     root_attrs = root.attrs.asdict()
+    # v0.5+ metadata is under the "ome" namespace
+    root_attrs = root_attrs.get("ome", root_attrs)
     plate_attrs = root_attrs.get("plate", None)
     multiscales = "multiscales" in root_attrs
     if plate_attrs is None and not multiscales:
@@ -122,7 +124,8 @@ def dict_to_zarr(
     for path_to_labels in labels_paths:
         label_group = zarr.open_group(path_to_labels)
         attrs = label_group.attrs.asdict()
-        properties = attrs.get("image-label", {}).get("properties")
+        ome_attrs = attrs.get("ome", attrs)
+        properties = ome_attrs.get("image-label", {}).get("properties")
         if properties is None:
             continue
 
