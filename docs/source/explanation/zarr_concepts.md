@@ -38,6 +38,15 @@ On remote file systems, this can limit the overhead during streaming operations 
 The API to actually write shards depends on the respective implementation and usage of the Zarr standard.
 In ome-zarr-py, the sharding options are documented [here](#advanced:sharding).
 
+### Codecs
+
+Codecs define how each chunk is turned into bytes when written, and back into data when read:
+- Most codecs compress chunks to save space
+- There are both lossless and lossy codecs, the latter of which trade accuracy for much higher space savings
+- The codecs used are recorded in the array's metadata, so any tool reading the data must support them
+
+Additional image codecs are available for Zarr v3 through the `imagecodecs` extra (`ome-zarr[imagecodecs]`), see [Installation](#index:installation).
+
 ### Zarr v2 vs v3
 
 OME-NGFF v0.4 uses Zarr v2, while OME-NGFF v0.5 uses Zarr v3:

@@ -10,6 +10,7 @@ from urllib.parse import urljoin
 import dask.array as da
 import zarr
 from zarr.abc.store import Store
+from zarr.errors import UnknownCodecError
 from zarr.storage import FsspecStore, LocalStore, StoreLike, StorePath
 
 from .format import CurrentFormat, Format, detect_format
@@ -99,6 +100,10 @@ class ZarrLocation:
             if "ome" in self.zgroup:
                 self.zgroup = self.zgroup["ome"]
             self.__metadata = self.zgroup
+        except UnknownCodecError:
+            # The group exists, but its consolidated metadata names a codec that isn't
+            # available. Don't treat it as missing like other ValueErrors.
+            raise
         except (ValueError, FileNotFoundError):
             # group doesn't exist. If we are in "w" mode, we need to create it.
             if self.__mode == "w":
@@ -248,7 +253,9 @@ def parse_url(
 
     :return: `ZarrLocation`.
         If mode is 'r', and the path does not exist returns None.
-        If there is an error opening the path, also returns None.
+        If mode is 'r', and the path cannot be read as a Zarr group, also returns None.
+    :raises zarr.errors.UnknownCodecError:
+        If the group's metadata names a codec that is not available.
 
     >>> parse_url('does-not-exist')
     """

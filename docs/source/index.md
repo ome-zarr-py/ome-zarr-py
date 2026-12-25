@@ -14,6 +14,7 @@ The source code is at [github.com/ome/ome-zarr-py](https://github.com/ome/ome-za
 - Used by the [napari-ome-zarr](https://github.com/ome/napari-ome-zarr) plugin for viewing OME-ZARR filesets in [napari](https://github.com/napari/napari).
 
 
+(index:installation)=
 ## Installation
 
 Install the latest release of [`ome-zarr`](https://pypi.org/project/ome-zarr/) from PyPI:
@@ -29,6 +30,14 @@ or from conda-forge:
 ```bash
 conda install -c conda-forge ome-zarr
 ```
+
+### Optional extras
+
+- `imagecodecs`: read Zarr v3 arrays compressed with codecs from
+  [imagecodecs](https://github.com/cgohlke/imagecodecs). Install with
+  `ome-zarr[imagecodecs]`. See {doc}`explanation/zarr_concepts` for details.
+    - Note: for `conda`-based installations, you can instead install the `imagecodecs-zarr` package via `pip` in the environment
+
 
 ## License
 

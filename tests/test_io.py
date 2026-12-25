@@ -1,9 +1,11 @@
+import json
 import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 import zarr
+from zarr.errors import UnknownCodecError
 from zarr.storage import LocalStore, MemoryStore, StorePath, ZipStore
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale
@@ -56,6 +58,28 @@ class TestIO:
         attrs = get_metadata(read_root)
         assert attrs.get("extra") == "test_no_overwrite"
         assert attrs.get("multiscales") is not None
+
+
+@pytest.mark.parametrize("mode", ["r", "w"])
+def test_unavailable_codec_in_consolidated_metadata(tmp_path, mode):
+    """The group must not be mistaken for a missing one, which "w" would replace."""
+    path = tmp_path / "img.zarr"
+    group = zarr.open_group(path, mode="w", zarr_format=3)
+    group.create_array("s0", data=np.ones((4, 4)))
+    zarr.consolidate_metadata(path)
+
+    metadata = json.loads((path / "zarr.json").read_text())
+    array_metadata = metadata["consolidated_metadata"]["metadata"]["s0"]
+    array_metadata["codecs"] = [{"name": "unavailable_codec"}]
+    (path / "zarr.json").write_text(json.dumps(metadata))
+
+    def contents():
+        return {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+    before = contents()
+    with pytest.raises(UnknownCodecError, match="unavailable_codec"):
+        parse_url(path, mode=mode)
+    assert contents() == before
 
 
 # An image to write on a store that has no path of its own.
