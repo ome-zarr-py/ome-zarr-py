@@ -350,6 +350,22 @@ class TestWriter:
         assert "multiscales" in out.attrs["ome"]
         assert np.array_equal(data, out["s0"][...])
 
+    def test_write_multiscale_scale_dict_order(self):
+        # axes order must come from `axes`, not from the scale dict:
+        # a scale dict in x, y, z order used to relabel z, y, x data
+        data = self.create_data((8, 16, 32))
+        write_multiscale(
+            [data],
+            self.group_v3,
+            axes="zyx",
+            scale={"x": 0.5, "y": 0.1, "z": 2.0},
+        )
+        multiscales = self.group_v3.attrs["ome"]["multiscales"][0]
+        assert [ax["name"] for ax in multiscales["axes"]] == ["z", "y", "x"]
+        transforms = multiscales["datasets"][0]["coordinateTransformations"]
+        scale = next(t["scale"] for t in transforms if t["type"] == "scale")
+        assert scale == [2.0, 0.1, 0.5]
+
     @pytest.mark.parametrize("zarr_format", [2, 3])
     def test_write_image_current(self, array_constructor, zarr_format):
         shape = (64, 64, 64)

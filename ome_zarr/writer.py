@@ -380,7 +380,7 @@ def write_multiscale(
         group,
         fmt=fmt,
         scale=scale,
-        axes=list(scale.keys()),
+        axes=list(_extract_dims_from_axes(axes)),
         axes_units=axes_units,
         coordinate_transformations=coordinate_transformations,
         storage_options=storage_options,
@@ -1157,10 +1157,10 @@ def write_multiscale_labels(
         for level in pyramid
     ]
 
-    if scale is None:
-        _axes = _get_valid_axes(
-            len(pyramid[0].shape), axes, axes_units=axes_units, fmt=fmt
-        )
+    _axes = _get_valid_axes(
+        len(pyramid[0].shape), axes, axes_units=axes_units, fmt=fmt
+    )
+        if scale is None:
         scale = dict.fromkeys(_extract_dims_from_axes(_axes), 1.0)
 
     if coordinate_transformations is not None:
@@ -1181,7 +1181,7 @@ def write_multiscale_labels(
         sub_group,
         fmt=fmt,
         scale=scale,
-        axes=list(scale.keys()),
+        axes=list(_extract_dims_from_axes(_axes)),
         axes_units=axes_units,
         coordinate_transformations=coordinate_transformations,
         storage_options=storage_options,
