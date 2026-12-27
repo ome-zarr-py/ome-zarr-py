@@ -165,8 +165,7 @@ def _build_pyramid(
     # Make sure scale_factors are represented in the same order as dims
     # and that dimensions that haven't been explicitly passed via the `scale_factors` argument
     # are set to a default of 1 (i.e. not downsampled)
-    for i, level in enumerate(scale_factors):
-        scale_factors[i] = {d: level.get(d, 1) for d in dims}
+    scale_factors = [{d: level.get(d, 1) for d in dims} for level in scale_factors]
 
     images: list[da.Array] = [image]
 
