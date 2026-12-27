@@ -153,7 +153,8 @@ class TestScaler:
                 current_scale_factor = scale_factors[idx - 1]
 
             relative_factor = {
-                d: (current_scale_factor[d] // previous_scale_factor[d]) for d in dims
+                d: current_scale_factor.get(d, 1) // previous_scale_factor.get(d, 1)
+                for d in dims
             }
 
             # Check all spatial dimensions are scaled correctly
@@ -163,3 +164,20 @@ class TestScaler:
                         np.ceil(previous_shape[dim_idx] / relative_factor[dim_name])
                     )
                     assert current_shape[dim_idx] == expected_dim_size
+
+
+def test_write_image_can_reuse_scale_factors(tmp_path):
+    factors = [{"z": 2, "y": 2, "x": 2}]
+    projection = zarr.open_group(tmp_path / "projection.zarr", mode="w")
+    volume = zarr.open_group(tmp_path / "volume.zarr", mode="w")
+
+    write_image(
+        np.zeros((8, 12), dtype=np.uint8), projection, axes="yx", scale_factors=factors
+    )
+    assert projection["s1"].shape == (4, 6)
+
+    write_image(
+        np.zeros((4, 8, 12), dtype=np.uint8), volume, axes="zyx", scale_factors=factors
+    )
+    assert volume["s1"].shape == (2, 4, 6)
+    assert factors == [{"z": 2, "y": 2, "x": 2}]
