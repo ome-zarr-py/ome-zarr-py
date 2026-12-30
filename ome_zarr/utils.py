@@ -15,6 +15,7 @@ from http.server import (  # type: ignore[attr-defined]
     test,
 )
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import dask
 import dask.array as da
@@ -414,6 +415,28 @@ def download(input_path: str, output_dir: str = ".") -> None:
             else:
                 # Assume a group that needs metadata, like labels
                 zarr.group(str(target_path))
+
+
+def name_from_path(path: str) -> str:
+    """
+    Derive a name for an image from its local path or URL.
+
+    The name consists of the path from the (last) ``.zarr`` directory down, joined
+    by underscores and without the ``.zarr`` or ``.ome.zarr`` suffix. This keeps
+    images within one hierarchy apart, e.g. ``plate.ome.zarr/B/3/0`` becomes
+    ``plate_B_3_0``. Without a ``.zarr`` directory, it is the last path component.
+    """
+    if "://" in path:
+        parts = [unquote(part) for part in urlsplit(path).path.split("/") if part]
+    else:
+        parts = list(Path(os.path.abspath(path)).parts)
+
+    start = len(parts) - 1
+    for idx, part in enumerate(parts):
+        if part.endswith(".zarr"):
+            start = idx
+    root, *rest = parts[start:] or [""]
+    return "_".join([root.removesuffix(".zarr").removesuffix(".ome"), *rest])
 
 
 def strip_common_prefix(parts: list[list[str]]) -> str:

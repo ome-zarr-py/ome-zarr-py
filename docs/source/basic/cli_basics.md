@@ -73,6 +73,38 @@ Specify a different output directory:
 ome_zarr download https://livingobjects.ebi.ac.uk/idr/zarr/v0.5/idr0062A/6001240_labels.zarr --output image_dir
 ```
 
+## export
+
+Use the `ome_zarr export` command to export an OME-Zarr image to another file format.
+Currently, images can be exported as a stack of 2D TIFF files, one file per plane:
+
+- `tiff-stack`: TIFF files with ImageJ metadata, for ImageJ/Fiji and Bio-Formats.
+  Supports `uint8`, `uint16`, `int16` and `float32` data.
+
+The pixel size, z-spacing and time interval are carried over from the OME-Zarr metadata,
+if their units are known. Other metadata, such as channel names and colors, and labels are not
+exported.
+
+```bash
+ome_zarr export https://livingobjects.ebi.ac.uk/idr/zarr/v0.5/idr0062A/6001240_labels.zarr/ --format tiff-stack 6001240_tiffs/ --level 2
+```
+
+This writes files named e.g. `6001240_labels_c0_z000.tif` into `6001240_tiffs/`, with one
+index per t, c and z axis present in the image. Use a separate output directory for each image.
+The files are named after the input path, from the `.zarr` directory down: exporting
+`plate.ome.zarr/B/3/0` writes `plate_B_3_0_c0.tif` etc.
+
+Options:
+
+- `--format`: The output format, currently only `tiff-stack` (required)
+- `--level`: Pyramid level to export (default: 0, the full resolution).
+  Negative values count from the lowest resolution, e.g. `-1` is the smallest level.
+- `--overwrite`: Replace an existing export of the same image. The existing files are deleted
+  before the new ones are written; if the output directory contains any other files, the export
+  stops with an error instead.
+- `--no-progress`: Don't show a progress bar
+
+
 ## scale
 
 Use the `ome_zarr scale` command to generate a multiscale pyramid from a Zarr array.

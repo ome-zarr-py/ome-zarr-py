@@ -8,60 +8,68 @@ from .format import CurrentFormat, Format
 LOGGER = logging.getLogger("ome_zarr.axes")
 
 KNOWN_AXES = {"x": "space", "y": "space", "z": "space", "c": "channel", "t": "time"}
-KNOWN_SPATIAL_UNITS = [
-    "angstrom",
-    "attometer",
-    "femtometer",
-    "picometer",
-    "nanometer",
-    "millimeter",
-    "micrometer",
-    "centimeter",
-    "decimeter",
-    "meter",
-    "kilometer",
-    "megameter",
-    "hectometer",
-    "gigameter",
-    "terameter",
-    "petameter",
-    "exameter",
-    "inch",
-    "foot",
-    "mile",
-    "yard",
-    "parsec",
-    "yoctometer",
-    "yottameter",
-    "zeptometer",
-    "zettameter",
-]
 
-KNOWN_TEMPORAL_UNITS = [
-    "attosecond",
-    "centisecond",
-    "day",
-    "decisecond",
-    "exasecond",
-    "femtosecond",
-    "gigasecond",
-    "hectosecond",
-    "hour",
-    "kilosecond",
-    "megasecond",
-    "microsecond",
-    "millisecond",
-    "minute",
-    "nanosecond",
-    "petasecond",
-    "picosecond",
-    "second",
-    "terasecond",
-    "yoctosecond",
-    "yottasecond",
-    "zeptosecond",
-    "zettasecond",
-]
+# Units of space axes (UDUNITS-2 names) expressed in micrometers
+# See: https://ngff.openmicroscopy.org/0.5/#axes-md
+LENGTH_UNITS_IN_UM = {
+    "yoctometer": 1e-18,
+    "zeptometer": 1e-15,
+    "attometer": 1e-12,
+    "femtometer": 1e-9,
+    "picometer": 1e-6,
+    "nanometer": 1e-3,
+    "micrometer": 1.0,
+    "millimeter": 1e3,
+    "centimeter": 1e4,
+    "decimeter": 1e5,
+    "meter": 1e6,
+    "hectometer": 1e8,
+    "kilometer": 1e9,
+    "megameter": 1e12,
+    "gigameter": 1e15,
+    "terameter": 1e18,
+    "petameter": 1e21,
+    "exameter": 1e24,
+    "zettameter": 1e27,
+    "yottameter": 1e30,
+    "angstrom": 1e-4,
+    "inch": 25400.0,
+    "foot": 304800.0,
+    "yard": 914400.0,
+    "mile": 1609344000.0,
+    "parsec": 3.0856775814913673e22,
+}
+
+# Units of time axes (UDUNITS-2 names) expressed in seconds
+# See: https://ngff.openmicroscopy.org/0.5/#axes-md
+TIME_UNITS_IN_S = {
+    "yoctosecond": 1e-24,
+    "zeptosecond": 1e-21,
+    "attosecond": 1e-18,
+    "femtosecond": 1e-15,
+    "picosecond": 1e-12,
+    "nanosecond": 1e-9,
+    "microsecond": 1e-6,
+    "millisecond": 1e-3,
+    "centisecond": 1e-2,
+    "decisecond": 1e-1,
+    "second": 1.0,
+    "hectosecond": 1e2,
+    "kilosecond": 1e3,
+    "megasecond": 1e6,
+    "gigasecond": 1e9,
+    "terasecond": 1e12,
+    "petasecond": 1e15,
+    "exasecond": 1e18,
+    "zettasecond": 1e21,
+    "yottasecond": 1e24,
+    "minute": 60.0,
+    "hour": 3600.0,
+    "day": 86400.0,
+}
+
+KNOWN_SPATIAL_UNITS = list(LENGTH_UNITS_IN_UM)
+KNOWN_TEMPORAL_UNITS = list(TIME_UNITS_IN_S)
 
 
 class Axes:

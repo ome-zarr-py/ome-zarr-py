@@ -12,7 +12,13 @@ import zarr
 
 from ome_zarr.cli import main
 from ome_zarr.format import CurrentFormat, FormatV04, FormatV05
-from ome_zarr.utils import find_multiscales, finder, strip_common_prefix, view
+from ome_zarr.utils import (
+    find_multiscales,
+    finder,
+    name_from_path,
+    strip_common_prefix,
+    view,
+)
 from ome_zarr.writer import write_image, write_plate_metadata
 
 
@@ -68,6 +74,51 @@ class TestCli:
         filename = f"{self.path}-2"
         main(["create", "--method=astronaut", filename])
         main(["info", filename])
+
+    def test_export_tiff_stack(self, tmpdir):
+        filename = f"{self.path}-export"
+        main(["create", "--method=coins", filename])
+        out = Path(tmpdir) / "tiffs"
+        args = ["export", filename, str(out), "--format=tiff-stack", "--no-progress"]
+        main(args + ["--level", "-1"])
+        assert len(list(out.glob("*.tif"))) > 0
+
+        with pytest.raises(SystemExit, match=r"not empty: .*\n.*--overwrite"):
+            main(args)
+        main(args + ["--overwrite"])
+
+        with pytest.raises(SystemExit, match="Error: Pyramid level 99 out of range"):
+            main(args + ["--level", "99"])
+        args[2] = str(out / "file")
+        Path(args[2]).touch()
+        with pytest.raises(SystemExit, match=r"Error: .* must be a directory"):
+            main(args)
+
+    @pytest.mark.parametrize(
+        "path, expected",
+        [("a.ome.zarr", "a.tif"), ("plate.ome.zarr/B/1/0", "plate_B_1_0.tif")],
+    )
+    def test_export_names_from_input(self, tmpdir, path, expected):
+        out = Path(tmpdir) / "tiffs"
+        path = str(Path(tmpdir) / path)
+        group = zarr.open_group(path, mode="w")
+        data = np.zeros((8, 8), "uint8")
+        write_image(data, group, axes="yx", scale_factors=[], name="Field 1")
+        main(["export", path, str(out), "--format=tiff-stack", "--no-progress"])
+        assert [p.name for p in out.iterdir()] == [expected]
+
+    @pytest.mark.parametrize(
+        "path, name",
+        [
+            ("data/a.ome.zarr/", "a"),
+            ("data/a.b", "a.b"),
+            ("data.zarr/plate.ome.zarr/B/3/0", "plate_B_3_0"),
+            ("https://example.org/my%20data/my%20image.zarr/?key=b/c", "my image"),
+            ("https://example.org", ""),
+        ],
+    )
+    def test_name_from_path(self, path, name):
+        assert name_from_path(path) == name
 
     @pytest.mark.parametrize(
         "fmt",
