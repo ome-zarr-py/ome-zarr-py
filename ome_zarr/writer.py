@@ -227,7 +227,7 @@ def _blosc_compressor() -> Blosc:
 def check_group_fmt(
     group: zarr.Group | StoreLike,
     fmt: Format | None = None,
-    mode: str = "a",
+    mode: Literal["r", "r+", "a", "w", "w-"] = "a",
 ) -> tuple[zarr.Group, Format]:
     """
     Create group if path or store, according to fmt
@@ -265,7 +265,7 @@ def check_format(
 
 def write_multiscale(
     pyramid: ListOfArrayLike,
-    group: zarr.Group,
+    group: zarr.Group | StoreLike,
     fmt: Format | None = None,
     axes: AxesType = None,
     coordinate_transformations: list[list[dict[str, Any]]] | None = None,
@@ -393,7 +393,7 @@ def write_multiscale(
 
 
 def write_multiscales_metadata(
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     datasets: list[dict],
     fmt: Format | None = None,
     axes: AxesType = None,
@@ -480,7 +480,7 @@ def write_multiscales_metadata(
 
 
 def write_plate_metadata(
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     rows: list[str],
     columns: list[str],
     wells: list[str | dict],
@@ -537,7 +537,7 @@ def write_plate_metadata(
 
 
 def write_well_metadata(
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     images: list[str | dict],
     fmt: Format | None = None,
 ) -> None:
@@ -569,7 +569,7 @@ def write_well_metadata(
 
 def write_image(
     image: ArrayLike,
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = (
         2,
         4,
@@ -596,8 +596,8 @@ def write_image(
         The image data to save. A downsampling pyramid will be computed if
         `scale_factors` is provided. Image array MUST be up to 5-dimensional with
         dimensions ordered (t, c, z, y, x). Can be a NumPy or Dask array.
-    group : zarr.Group or str
-        The zarr group to write the metadata, or a path to create
+    group : zarr.Group, Path, str, or zarr.storage.StoreLike
+        The zarr group, store, or path to write the image and metadata to.
     scale: dict of str to float, optional
         The physical pixel size for each spatial dimension, e.g. {"z": 0.5, "y": 0.1, "x": 0.1}.
         If unset, the used pixel sizes default to 1.0 for all dimensions.
@@ -801,7 +801,7 @@ def _resolve_storage_options(
 
 def _write_pyramid_to_zarr(
     pyramid: list[da.Array],
-    group: zarr.Group,
+    group: zarr.Group | StoreLike,
     fmt: Format,
     scale: dict[str, float],
     axes: list[str] | tuple[str],
@@ -973,7 +973,7 @@ def _write_pyramid_to_zarr(
 
 
 def write_label_metadata(
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     name: str,
     colors: list[JSONDict] | None = None,
     properties: list[JSONDict] | None = None,
@@ -1022,8 +1022,8 @@ def write_label_metadata(
     add_metadata(label_group, {"image-label": image_label_metadata}, fmt=fmt)
 
 
-def get_metadata(group: zarr.Group | str) -> dict:
-    if isinstance(group, str):
+def get_metadata(group: zarr.Group | StoreLike) -> dict:
+    if not isinstance(group, zarr.Group):
         group = zarr.open_group(group, mode="r")
     attrs = group.attrs
 
@@ -1035,7 +1035,7 @@ def get_metadata(group: zarr.Group | str) -> dict:
 
 
 def add_metadata(
-    group: zarr.Group | str, metadata: JSONDict, fmt: Format | None = None
+    group: zarr.Group | StoreLike, metadata: JSONDict, fmt: Format | None = None
 ) -> None:
 
     group, fmt = check_group_fmt(group, fmt)
@@ -1061,7 +1061,7 @@ def add_metadata(
 
 def write_multiscale_labels(
     pyramid: list,
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     name: str,
     fmt: Format | None = None,
     axes: AxesType = None,
@@ -1202,7 +1202,7 @@ def write_multiscale_labels(
 
 def write_labels(
     labels: np.ndarray | da.Array,
-    group: zarr.Group | str,
+    group: zarr.Group | StoreLike,
     name: str = "labels",
     scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] = (2, 4, 8, 16),
     method: Methods = Methods.NEAREST,

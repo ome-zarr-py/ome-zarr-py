@@ -2,7 +2,8 @@ import dask.array as da
 import numpy as np
 import pytest
 import zarr
-from zarr.storage import MemoryStore, StorePath
+from zarr.errors import ContainsGroupError
+from zarr.storage import LocalStore, MemoryStore, StorePath
 
 from ome_zarr import OMEZarrImage, OMEZarrLabels, OMEZarrMultiscale
 from ome_zarr.writer import _retuple
@@ -476,3 +477,141 @@ def test_image_class_writer_transformations(tmp_path, shape, version):
         assert transf["type"] == "scale"
         for d in axes:
             assert transf["scale"][axes.index(d)] == expected_scale[d]
+
+
+@pytest.mark.parametrize(
+    "store_kind", ["path", "str", "local_store", "memory_store", "store_path", "group"]
+)
+@pytest.mark.parametrize("version", ["0.4", "0.5", "0.6"])
+def test_image_and_labels_roundtrip_store_likes(tmp_path, store_kind, version):
+    """to_ome_zarr and from_ome_zarr work uniformly on Path, str, stores, and Group."""
+    zarr_format = 2 if version == "0.4" else 3
+    img_data = create_data((16, 16))
+    lbl_data = (img_data > 10).astype(np.uint8)
+    ms_lbl = OMEZarrLabels(
+        image=OMEZarrImage(data=lbl_data, axes="yx", name="seg"),
+        scale_factors=None,
+        method=None,
+    )
+    ms = OMEZarrMultiscale(
+        image=OMEZarrImage(data=img_data, axes="yx", name="img"),
+        scale_factors=None,
+        method=None,
+        labels={"seg": ms_lbl},
+    )
+
+    target_path = tmp_path / f"{store_kind}_{version}.ome.zarr"
+    if store_kind == "path":
+        target = target_path
+        overwrite = False
+    elif store_kind == "str":
+        target = str(target_path)
+        overwrite = False
+    elif store_kind == "local_store":
+        target = LocalStore(target_path)
+        overwrite = False
+    elif store_kind == "memory_store":
+        target = MemoryStore()
+        overwrite = False
+    elif store_kind == "store_path":
+        target = StorePath(MemoryStore(), "nested/img")
+        overwrite = False
+    else:
+        target = zarr.open_group(target_path, mode="w", zarr_format=zarr_format)
+        overwrite = True
+
+    ms.to_ome_zarr(target, version=version, overwrite=overwrite)
+    loaded = OMEZarrMultiscale.from_ome_zarr(target)
+    assert np.array_equal(np.asarray(loaded.images[0].data), img_data)
+    assert loaded.labels is not None and "seg" in loaded.labels
+    assert np.array_equal(np.asarray(loaded.labels["seg"].images[0].data), lbl_data)
+
+    # Also verify OMEZarrLabels.from_ome_zarr accepts non-str Path / StoreLike directly.
+    if store_kind == "path":
+        loaded_lbl = OMEZarrLabels.from_ome_zarr(target_path / "labels" / "seg")
+        assert np.array_equal(np.asarray(loaded_lbl.images[0].data), lbl_data)
+    elif store_kind == "memory_store":
+        loaded_lbl = OMEZarrLabels.from_ome_zarr(StorePath(target, "labels/seg"))
+        assert np.array_equal(np.asarray(loaded_lbl.images[0].data), lbl_data)
+
+
+@pytest.mark.parametrize(
+    "store_kind", ["path", "str", "local_store", "memory_store", "store_path"]
+)
+@pytest.mark.parametrize("version", ["0.4", "0.5"])
+def test_image_class_overwrite_uses_zarr_mode(
+    tmp_path, monkeypatch, store_kind, version
+):
+    """Overwriting clears stale data via Zarr mode='w' and fails on overwrite=False via mode='w-'."""
+    recorded_modes: list[str | None] = []
+    real_open_group = zarr.open_group
+
+    def _spy_open_group(*args, **kwargs):
+        recorded_modes.append(kwargs.get("mode"))
+        return real_open_group(*args, **kwargs)
+
+    img_v1 = create_data((16, 16))
+    img_v2 = (img_v1 + 1).astype(np.uint8)
+    ms_v1 = OMEZarrMultiscale(
+        image=OMEZarrImage(data=img_v1, axes="yx"),
+        scale_factors=[2],
+        labels={
+            "stale": OMEZarrLabels(
+                image=OMEZarrImage(data=(img_v1 > 10).astype(np.uint8), axes="yx"),
+                scale_factors=[],
+                method=None,
+            )
+        },
+    )
+    ms_v2 = OMEZarrMultiscale(
+        image=OMEZarrImage(data=img_v2, axes="yx"),
+        scale_factors=[],
+        method=None,
+    )
+
+    sibling_path = None
+    if store_kind == "path":
+        target = tmp_path / f"img_{version}.ome.zarr"
+    elif store_kind == "str":
+        target = str(tmp_path / f"img_{version}.ome.zarr")
+    elif store_kind == "local_store":
+        target = LocalStore(tmp_path / f"img_local_{version}.ome.zarr")
+    elif store_kind == "memory_store":
+        target = MemoryStore()
+    else:
+        backing = MemoryStore()
+        sibling_path = StorePath(backing, "nested/keep")
+        zarr.open_group(sibling_path, mode="w", zarr_format=3).create_array(
+            "sentinel", data=np.array([7], dtype=np.uint8)
+        )
+        target = StorePath(backing, "nested/img")
+
+    monkeypatch.setattr(zarr, "open_group", _spy_open_group)
+
+    ms_v1.to_ome_zarr(target, version=version, overwrite=False)
+    assert recorded_modes[-1] == "w-"
+
+    expected_exc = ContainsGroupError if store_kind == "store_path" else FileExistsError
+    with pytest.raises(expected_exc):
+        ms_v2.to_ome_zarr(target, version=version, overwrite=False)
+    assert recorded_modes[-1] == "w-"
+
+    ms_v2.to_ome_zarr(target, version=version, overwrite=True)
+    assert recorded_modes[-1] == "w"
+
+    grp = real_open_group(target, mode="r")
+    assert "s1" not in grp
+    assert "labels" not in grp
+    assert np.array_equal(grp["s0"][...], img_v2)
+
+    if sibling_path is not None:
+        sibling = real_open_group(sibling_path, mode="r")
+        assert np.array_equal(sibling["sentinel"][...], np.array([7], dtype=np.uint8))
+
+
+def test_image_class_group_requires_overwrite(tmp_path):
+    """Passing an existing zarr.Group with overwrite=False still raises OSError."""
+    grp = zarr.open_group(tmp_path / "existing.zarr", mode="w", zarr_format=3)
+    ms = _small_multiscale()
+    with pytest.raises(OSError):
+        ms.to_ome_zarr(grp, version="0.5", overwrite=False)

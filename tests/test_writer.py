@@ -19,7 +19,7 @@ from ome_zarr_models.v05.well import Well as Models05Well
 from skimage.data import binary_blobs
 from zarr.abc.codec import BytesBytesCodec
 from zarr.codecs import BloscCodec
-from zarr.storage import MemoryStore, StorePath
+from zarr.storage import LocalStore, MemoryStore, StorePath
 
 from ome_zarr import (
     USE_DASK_ARRAY_KWARGS,
@@ -37,6 +37,7 @@ from ome_zarr.scale import _build_pyramid
 from ome_zarr.writer import (
     _get_valid_axes,
     _retuple,
+    add_metadata,
     get_metadata,
     write_image,
     write_labels,
@@ -2355,6 +2356,56 @@ class TestLabelWriter:
 
         ms_test = OMEZarrMultiscale.from_ome_zarr(group)
         assert "third_labels" in ms_test.labels
+
+
+@pytest.mark.parametrize("fmt", [FormatV04(), FormatV05()], ids=["V04", "V05"])
+def test_writer_and_metadata_accept_path_and_store_like(tmp_path, fmt):
+    """write_image, write_labels, metadata helpers, and get_metadata accept Path and stores."""
+    data = np.arange(64, dtype=np.uint8).reshape(8, 8)
+    labels = (data > 32).astype(np.uint8)
+
+    img_path = tmp_path / f"img_{fmt.version}.ome.zarr"
+    write_image(data, img_path, axes="yx", scale_factors=[2], fmt=fmt)
+    write_labels(labels, img_path, name="cells", axes="yx", scale_factors=[2], fmt=fmt)
+    add_metadata(img_path, {"custom": {"source": "path"}}, fmt=fmt)
+
+    meta = get_metadata(img_path)
+    assert "multiscales" in meta
+    assert meta["custom"] == {"source": "path"}
+    assert get_metadata(img_path / "labels")["labels"] == ["cells"]
+    assert np.array_equal(zarr.open_group(img_path, mode="r")["s0"][...], data)
+    assert np.array_equal(
+        zarr.open_group(img_path / "labels" / "cells", mode="r")["s0"][...], labels
+    )
+
+    # write_multiscale and write_multiscale_labels also accept Path directly.
+    ms_path = tmp_path / f"ms_{fmt.version}.ome.zarr"
+    write_multiscale([data, data[::2, ::2]], ms_path, axes="yx", fmt=fmt)
+    write_multiscale_labels(
+        [labels, labels[::2, ::2]], ms_path, name="mask", axes="yx", fmt=fmt
+    )
+    assert "multiscales" in get_metadata(ms_path)
+    assert get_metadata(ms_path / "labels")["labels"] == ["mask"]
+
+    # Plate and well metadata also accept pathlib.Path directly.
+    plate_path = tmp_path / f"plate_{fmt.version}.ome.zarr"
+    write_plate_metadata(plate_path, rows=["A"], columns=["1"], wells=["A/1"], fmt=fmt)
+    write_well_metadata(plate_path / "A" / "1", images=["0"], fmt=fmt)
+    assert "plate" in get_metadata(plate_path)
+    assert "well" in get_metadata(plate_path / "A" / "1")
+
+    # LocalStore, MemoryStore, and StorePath work identically with write_image and get_metadata.
+    local_store = LocalStore(tmp_path / f"local_{fmt.version}.ome.zarr")
+    write_image(data, local_store, axes="yx", scale_factors=[], fmt=fmt)
+    assert "multiscales" in get_metadata(local_store)
+
+    mem_store = MemoryStore()
+    write_image(data, mem_store, axes="yx", scale_factors=[], fmt=fmt)
+    assert "multiscales" in get_metadata(mem_store)
+
+    sp = StorePath(MemoryStore(), "sub/img")
+    write_image(data, sp, axes="yx", scale_factors=[], fmt=fmt)
+    assert "multiscales" in get_metadata(sp)
 
 
 if __name__ == "__main__":
