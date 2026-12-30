@@ -4,7 +4,6 @@ import logging
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal, cast
 
 import dask.array as da
@@ -337,34 +336,19 @@ class OMEZarrMultiscaleBase:
         overwrite: bool = False,
     ) -> list:
 
-        import os
-        import shutil
-
         from ome_zarr.format import Format, FormatV04, FormatV05
         from ome_zarr.utils import _recursive_pop_nones
         from ome_zarr.writer import _write_pyramid_to_zarr, check_group_fmt
 
         delayed = []
 
-        # Determine if store already exists
-        mode = "a"
+        mode: Literal["a", "w", "w-"]
         if isinstance(group, zarr.Group):
-            store_exists = True  # zarr.Group was passed in, so it exists
-        elif isinstance(group, (str, Path)):
-            group = str(group)
-            store_exists = os.path.exists(group)
+            if not overwrite:
+                raise OSError("store exists but overwrite=False")
+            mode = "a"
         else:
-            # A store has no local path. Mode "w-" raises FileExistsError on an existing group.
-            store_exists = False
             mode = "w" if overwrite else "w-"
-
-        # Decide whether to write main image data
-        if store_exists and not overwrite:
-            raise OSError("store exists but overwrite=False")
-
-        # Delete existing store if overwriting
-        if overwrite and isinstance(group, str) and os.path.exists(group):
-            shutil.rmtree(group)
 
         fmt: Format | None = None
         if version in {"0.5", "0.6"}:
@@ -395,10 +379,6 @@ class OMEZarrMultiscaleBase:
             compute=compute,
             name=self.name,
         )
-
-        # write the metadata to disk
-        if isinstance(group, str):
-            group = zarr.open(group, mode="r+")
 
         # Create a copy of metadata with normalized paths (s0, s1, etc.)
         # to match the paths used by _write_pyramid_to_zarr
@@ -464,7 +444,7 @@ class OMEZarrMultiscaleBase:
     @classmethod
     def from_ome_zarr(
         cls,
-        group: zarr.Group | str,
+        group: zarr.Group | StoreLike,
     ) -> OMEZarrMultiscale | OMEZarrLabels:
         """
         Load a multiscale pyramid from an OME-Zarr group.
@@ -475,8 +455,8 @@ class OMEZarrMultiscaleBase:
 
         Parameters
         ----------
-        group : zarr.Group or str
-            The Zarr group or path containing the OME-Zarr data.
+        group : zarr.Group, Path, str, or zarr.storage.StoreLike
+            The Zarr group, store, or path containing the OME-Zarr data.
 
         Returns
         -------
@@ -485,7 +465,7 @@ class OMEZarrMultiscaleBase:
         """
         from ome_zarr.utils import _get_version
 
-        if isinstance(group, str):
+        if not isinstance(group, zarr.Group):
             opened = zarr.open(group, mode="r")
             if not isinstance(opened, zarr.Group):
                 raise TypeError(f"Expected a zarr.Group but got {type(opened)}")
@@ -858,7 +838,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         self._parse_omero_metadata(channel_names, channel_colors, contrast_limits)
 
     @classmethod
-    def from_ome_zarr(cls, group: zarr.Group | str) -> OMEZarrMultiscale:
+    def from_ome_zarr(cls, group: zarr.Group | StoreLike) -> OMEZarrMultiscale:
         # narrows OMEZarrMultiscaleBase.from_ome_zarr's return type for this subclass
         return cast(OMEZarrMultiscale, super().from_ome_zarr(group))
 
@@ -1183,7 +1163,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             self._parse_image_label_metadata()
 
     @classmethod
-    def from_ome_zarr(cls, group: zarr.Group | str) -> OMEZarrLabels:
+    def from_ome_zarr(cls, group: zarr.Group | StoreLike) -> OMEZarrLabels:
         # narrows OMEZarrMultiscaleBase.from_ome_zarr's return type for this subclass
         return cast(OMEZarrLabels, super().from_ome_zarr(group))
 

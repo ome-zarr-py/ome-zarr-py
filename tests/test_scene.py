@@ -13,6 +13,7 @@ from ome_zarr_models.v06.coordinate_transforms import (
     CoordinateSystemIdentifier,
 )
 from pydantic import TypeAdapter
+from zarr.storage import MemoryStore, StorePath
 
 from ome_zarr import OMEZarrImage, OMEZarrMultiscale, OMEZarrScene
 from ome_zarr.classes.tnd_utils import (
@@ -726,6 +727,119 @@ def test_convert_sequence(seq_len):
     _ozmp_tf_to_tnd(
         ozmt.Sequence(transformations=(scale,) * seq_len), ",", None, None, dict()
     )
+
+
+@pytest.mark.parametrize("store_kind", ["path", "memory_store", "store_path", "group"])
+def test_scene_to_and_from_ome_zarr_store_likes(tmp_path, monkeypatch, store_kind):
+    """OMEZarrScene supports Path/stores/Group and uses Zarr mode='w'/'a'."""
+    recorded_modes: list[str | None] = []
+    real_open_group = zarr.open_group
+
+    def _spy_open_group(*args, **kwargs):
+        recorded_modes.append(kwargs.get("mode"))
+        return real_open_group(*args, **kwargs)
+
+    shape = (16, 16)
+    img_a = OMEZarrMultiscale(
+        image=OMEZarrImage(data=create_data(shape), name="imageA", axes="yx"),
+        scale_factors=[],
+        method=None,
+    )
+    img_b = OMEZarrMultiscale(
+        image=OMEZarrImage(data=create_data(shape), name="imageB", axes="yx"),
+        scale_factors=[],
+        method=None,
+    )
+    img_c = OMEZarrMultiscale(
+        image=OMEZarrImage(data=create_data(shape), name="imageC", axes="yx"),
+        scale_factors=[],
+        method=None,
+    )
+    world_cs = CoordinateSystem.model_validate(
+        {
+            "name": "world",
+            "axes": [
+                {"name": "y", "type": "space"},
+                {"name": "x", "type": "space"},
+            ],
+        }
+    )
+    tf_ab = {
+        "type": "identity",
+        "input": {"name": "physical", "path": "imageA"},
+        "output": {"name": "world"},
+    }
+    tf_b = {
+        "type": "identity",
+        "input": {"name": "physical", "path": "imageB"},
+        "output": {"name": "world"},
+    }
+    tf_c = {
+        "type": "identity",
+        "input": {"name": "physical", "path": "imageC"},
+        "output": {"name": "world"},
+    }
+
+    scene_ab = OMEZarrScene(
+        images=[img_a, img_b],
+        coordinate_transformations=[tf_ab, tf_b],
+        coordinate_systems=[world_cs],
+    )
+    scene_abc = OMEZarrScene(
+        images=[img_a, img_b, img_c],
+        coordinate_transformations=[tf_ab, tf_b, tf_c],
+        coordinate_systems=[world_cs],
+    )
+    scene_only_a = OMEZarrScene(
+        images=[img_a],
+        coordinate_transformations=[tf_ab],
+        coordinate_systems=[world_cs],
+    )
+
+    sibling_path = None
+    if store_kind == "path":
+        target = tmp_path / "scene.ome.zarr"
+    elif store_kind == "memory_store":
+        target = MemoryStore()
+    elif store_kind == "store_path":
+        backing = MemoryStore()
+        sibling_path = StorePath(backing, "nested/keep")
+        real_open_group(sibling_path, mode="w", zarr_format=3).create_array(
+            "sentinel", data=np.array([9], dtype=np.uint8)
+        )
+        target = StorePath(backing, "nested/scene")
+    else:
+        target = real_open_group(tmp_path / "scene_grp.ome.zarr", mode="w")
+
+    monkeypatch.setattr(zarr, "open_group", _spy_open_group)
+
+    scene_ab.to_ome_zarr(target, overwrite=True)
+    if store_kind != "group":
+        assert recorded_modes[-1] == "w"
+
+    scene_abc.to_ome_zarr(target, overwrite=False)
+    if store_kind != "group":
+        assert recorded_modes[-1] == "a"
+
+    loaded = OMEZarrScene.from_ome_zarr(target)
+    assert set(loaded.images) == {"imageA", "imageB", "imageC"}
+
+    if store_kind != "group":
+        scene_only_a.to_ome_zarr(target, overwrite=True)
+        assert recorded_modes[-1] == "w"
+        grp = real_open_group(target, mode="r")
+        assert "imageA" in grp
+        assert "imageB" not in grp
+        assert "imageC" not in grp
+        reloaded = OMEZarrScene.from_ome_zarr(target)
+        assert set(reloaded.images) == {"imageA"}
+        if sibling_path is not None:
+            sibling = real_open_group(sibling_path, mode="r")
+            assert np.array_equal(
+                sibling["sentinel"][...], np.array([9], dtype=np.uint8)
+            )
+    else:
+        assert recorded_modes == []
 
 
 if __name__ == "__main__":

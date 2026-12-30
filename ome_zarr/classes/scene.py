@@ -1,9 +1,8 @@
 # the class for storage representation, not exposed to the user
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import transformnd as tnd
 import zarr
@@ -226,32 +225,32 @@ class OMEZarrScene:
         return g
 
     def to_ome_zarr(
-        self, store: StoreLike, overwrite: bool = False, compute: bool = True
+        self,
+        store: zarr.Group | StoreLike,
+        overwrite: bool = False,
+        compute: bool = True,
     ) -> list:
         """
         Write scene to OME-Zarr format.
 
         Parameters
         ----------
-        store: StoreLike
-            A zarr-compatible storage backend (e.g., directory path, in-memory store, etc.)
-        overwrite: bool
+        store : zarr.Group or StoreLike
+            A zarr group or zarr-compatible storage backend (e.g., Path, str, in-memory store, etc.)
+        overwrite : bool
             If True, overwrite all images in the store with the current state of the scene.
             If False, only write new images that haven't been written before. Existing images in the store will be left unchanged.
-        compute: bool
+        compute : bool
             If True, compute any lazy operations on write of each image.
             Otherwise return a list of delayed operations that can be computed later.
 
         """
-        import shutil
-
-        if overwrite and os.path.exists(str(store)):
-            # Clear the store if it already exists and we're not doing incremental writes
-            shutil.rmtree(str(store))
-
         # Open or create zarr group
-        mode = "w" if overwrite else "a"
-        zarr_group = zarr.open(store, mode=mode)
+        mode: Literal["a", "w"] = "w" if overwrite else "a"
+        if isinstance(store, zarr.Group):
+            zarr_group = store
+        else:
+            zarr_group = zarr.open_group(store, mode=mode)
 
         delayed = []
 
@@ -288,7 +287,7 @@ class OMEZarrScene:
         return delayed
 
     @classmethod
-    def from_ome_zarr(cls, store: StoreLike):
+    def from_ome_zarr(cls, store: zarr.Group | StoreLike):
         """
         Load an existing scene from OME-Zarr format.
 
